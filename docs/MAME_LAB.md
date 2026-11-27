@@ -139,6 +139,16 @@ Measured: 96 games (48/arm) at 16 workers = 2.5-4 min wall (~24-28 s per game, t
 300 games/arm = 600 games: about 25-30 min (pkg lab ~25, legacy ~30). Allow 30-40 min with the 5% invalid replacements
 and the tail. Do not run anything else CPU-heavy meanwhile.
 
+## Wall-death instrument (2026-11-13)
+
+`mame_lab_pkg.py` also writes `<stem>.jsonl.walllog` per game (`tools/mamelab/wallstats.py`): one `death` record per death
+(wave, player x/y, wall distance and nearest wall L/R/T/B, corner flag, dwell = consecutive in-play ticks within 50 px of a wall
+before the death, the 3 nearest non-family entities with distances) and one `game` record with per-wave in-play ticks and ticks
+within 50 px. Wall distance is `trace_report._wall_distance` (min(x, 665-x, y, 492-y)), near = <= 50 px. `ab_stats.py` prints a
+"wall" block when walllogs exist: wall exposure share, wall-death share, deaths per 1,000 ticks wall vs interior, wall and
+interior deaths per wave (band waves), A and B with paired B-A bootstrap CI, plus median dwell and nearest-threat guesses.
+The instrument draws no random numbers and does not touch the brain: games are bit-identical with or without it.
+
 ## Statistical power (from the above)
 
 N=48/arm gives NET CI half-width ~0.08, wave CI half-width ~1.5-3. N=300/arm: NET about +/-0.03, wave about +/-1.

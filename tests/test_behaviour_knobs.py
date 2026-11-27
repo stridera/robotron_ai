@@ -41,6 +41,7 @@ def _all_off():
     cp.set_fireplan(False)
     cp.set_margins(18, 10)
     cp.set_tick_scale(1.0)
+    cp.set_wall_knobs(h=0, leave=0, proj_w=0.0, least_bad=False)
 
 
 def _golden_frames(n=120, seed=11):
@@ -102,11 +103,13 @@ class OffIsIdenticalTest(unittest.TestCase):
         self.assertEqual(cp.CLEAR_EXTENTS, 0.0)
         self.assertEqual(brain_mod.FIRE_FALLBACK_REACH, 0.0)
         self.assertEqual(brain_mod.SAVE_GRUNT, 0)
+        self.assertEqual((cp.WALL_H, cp.WALL_LEAVE, cp.WALL_PROJ_W, cp.WALL_LEAST_BAD), (0, 0, 0.0, False))
 
     def test_registered_and_listed(self):
         text = knobs.describe({}, vision=True)
         for k in ("FSM_HULK_CLOSING", "FSM_FIRE_FALLBACK_REACH", "FSM_FIRE_SKIP_RECEDING",
-                  "VSEARCH_CLEAR_EXTENTS", "FSM_SAVE_GRUNT"):
+                  "VSEARCH_CLEAR_EXTENTS", "FSM_SAVE_GRUNT",
+                  "VSEARCH_WALL_H", "FSM_WALL_LEAVE", "VSEARCH_WALL_PROJ_W", "VSEARCH_WALL_LEAST_BAD"):
             self.assertIn(k, knobs.REGISTRY)
             self.assertEqual(knobs.REGISTRY[k][0], "0")
             self.assertIn(k, text)
@@ -485,6 +488,170 @@ class SaveGruntTest(Base):
         brain_mod.FIRE_FALLBACK_REACH = 250.0
         self.assertEqual(self.b._lined_up_fire(300.0, 250.0, sp[2:], protected={key}), 0)
         self.assertEqual(self.b._lined_up_fire(300.0, 250.0, sp[2:]), 1)
+
+
+# ── wall knobs (VSEARCH_WALL_H, FSM_WALL_LEAVE, VSEARCH_WALL_PROJ_W, VSEARCH_WALL_LEAST_BAD) ──
+def _scene(cx, cy, *threats):
+    return [(cx, cy, "Player", 0.0, 0.0)] + list(threats)
+
+
+def _ring(cx, cy, r, n=8):
+    import math
+    return [(cx + r * math.cos(2 * math.pi * i / n + 0.3), cy + r * math.sin(2 * math.pi * i / n + 0.3),
+             "EnforcerBullet", 0.0, 0.0) for i in range(n)]
+
+
+class WallKnobsTest(unittest.TestCase):
+    """Wall = trace_report._wall_distance on the 665x492 field, near = <= 50 px."""
+
+    def setUp(self):
+        _all_off()
+        cp.set_margins(21, 12)
+
+    def tearDown(self):
+        _all_off()
+
+    def test_wall_distance_and_inward_heading(self):
+        self.assertEqual(cp.wall_distance(30, 250), 30)
+        self.assertEqual(cp.wall_distance(300, 480), 12)
+        for xy, want in (((30, 250), 3), ((640, 250), 7), ((300, 30), 5), ((300, 470), 1),
+                         ((30, 30), 4), ((30, 470), 2), ((640, 30), 6), ((640, 470), 8),
+                         ((60, 250), 3), ((330, 60), 5)):
+            self.assertEqual(cp.inward_heading(*xy), want, xy)
+
+    # K1 -------------------------------------------------------------------
+    def _horizons(self, sprites, **knob):
+        cp.set_wall_knobs(**knob)
+        seen = []
+        real = cp._heading_clearance
+
+        def spy(px, py, T, d, H, *a, **k):
+            seen.append(H)
+            return real(px, py, T, d, H, *a, **k)
+        cp._heading_clearance = spy
+        try:
+            cp.clearance_search(sprites, 3, 1)
+        finally:
+            cp._heading_clearance = real
+        return set(seen)
+
+    def test_wall_h_longer_horizon_only_near_wall_with_projectile_within_200(self):
+        spark = (30 + 150, 250.0, "EnforcerBullet", -9.0, 0.0)
+        self.assertEqual(self._horizons(_scene(30, 250, spark), h=0), {6})
+        self.assertEqual(self._horizons(_scene(30, 250, spark), h=10), {10})
+        self.assertEqual(self._horizons(_scene(30, 250, spark), h=14), {14})
+        for name in ("TankShell", "CruiseMissile"):
+            self.assertEqual(self._horizons(_scene(30, 250, (180.0, 250.0, name, -9.0, 0.0)), h=10), {10})
+        self.assertEqual(self._horizons(_scene(300, 250, (450.0, 250.0, "EnforcerBullet", -9.0, 0.0)), h=10), {6})
+        self.assertEqual(self._horizons(_scene(30, 250, (260.0, 250.0, "EnforcerBullet", -9.0, 0.0)), h=10), {6})
+        self.assertEqual(self._horizons(_scene(30, 250, (150.0, 250.0, "Grunt", 0.0, 0.0)), h=10), {6})
+        self.assertEqual(self._horizons(_scene(70, 250, (150.0, 250.0, "EnforcerBullet", 0.0, 0.0)), h=10), {6})
+
+    def test_wall_h_changes_the_decision_only_near_the_wall(self):
+        for cx, want in ((30.0, 2), (300.0, 3)):
+            sc = _scene(cx, 250, (cx + 150, 250.0, "EnforcerBullet", -9.0, 0.0))
+            cp.set_wall_knobs(h=0)
+            self.assertEqual(cp.clearance_search(sc, 3, 1)[0], 3)      # 6 ticks: the pass-through looks safe
+            cp.set_wall_knobs(h=10)
+            self.assertEqual(cp.clearance_search(sc, 3, 1)[0], want)   # 10 ticks sees the head-on
+
+    # K2 -------------------------------------------------------------------
+    GRUNT_FAR = (330.0, 246.0, "Grunt", 0.0, 0.0)
+
+    def _walk(self, positions, mv=1, extra=(), leave=3):
+        cp.set_wall_knobs(leave=leave)
+        return [cp.clearance_search(_scene(x, y, self.GRUNT_FAR, *extra), mv, 1)[0] for x, y in positions]
+
+    def test_leave_engages_after_n_consecutive_ticks_and_goes_inward(self):
+        out = self._walk([(30, 250)] * 6)
+        self.assertEqual(out, [1, 1, 1, 3, 3, 3])              # dwell 4 > 3 -> east, away from the left wall
+
+    def test_leave_off_never_overrides(self):
+        self.assertEqual(self._walk([(30, 250)] * 8, leave=0), [1] * 8)
+
+    def test_leave_inward_directions_per_wall_and_corner(self):
+        for xy, want in (((30, 250), 3), ((640, 250), 7), ((300, 30), 5), ((300, 470), 1),
+                         ((30, 30), 4), ((30, 470), 2), ((640, 30), 6), ((640, 470), 8)):
+            mv = 8 if want != 8 else 4
+            self.assertEqual(self._walk([xy] * 3, mv=mv, leave=2)[-1], want, xy)
+
+    def test_leave_dwell_must_be_consecutive(self):
+        out = self._walk([(30, 250), (30, 250), (200, 250), (30, 250), (30, 250), (200, 250)])
+        self.assertEqual(out, [1] * 6)
+
+    def test_leave_hysteresis_until_90px(self):
+        out = self._walk([(30, 250)] * 4 + [(60, 250), (85, 250), (95, 250), (30, 250)])
+        self.assertEqual(out, [1, 1, 1, 3, 3, 3, 1, 1])        # inward at 60 and 85, released beyond 90
+
+    def test_leave_resets_with_brain_reset(self):
+        self._walk([(30, 250)] * 4)
+        self.assertTrue(cp._wall_leaving)
+        brain_mod.ChampionBrain(lag_ticks=0.0).reset()
+        self.assertFalse(cp._wall_leaving)
+        self.assertEqual(cp._wall_dwell, 0)
+
+    def test_leave_not_while_family_within_60px(self):
+        mommy = (60.0, 250.0, "Mommy", 0.0, 0.0)
+        self.assertEqual(self._walk([(30, 250)] * 6, extra=(mommy,)), [1] * 6)
+        far = (130.0, 250.0, "Mommy", 0.0, 0.0)
+        self.assertEqual(self._walk([(30, 250)] * 5, extra=(far,))[-1], 3)
+
+    def test_leave_keeps_the_fsm_move_when_the_inward_heading_is_not_safe(self):
+        block = (60.0, 250.0, "Grunt", 0.0, 0.0)               # just east of the player
+        on = self._walk([(30, 250)] * 6, extra=(block,))
+        off = self._walk([(30, 250)] * 6, extra=(block,), leave=0)
+        self.assertEqual(on, off)                              # exactly today's behaviour
+
+    def test_leave_interior_never_triggers(self):
+        self.assertEqual(self._walk([(300, 250)] * 8), [1] * 8)
+
+    # K3 -------------------------------------------------------------------
+    def _T(self, x, y):
+        return tuple(np.array(a) for a in ([x], [y], [0.0], [0.0], [1.8], [False], [0.0], [False]))
+
+    def test_proj_w_scales_projectile_clearance_at_near_wall_steps_only(self):
+        T = self._T(180.0, 250.0)
+        mask = np.array([True])
+        base = cp._heading_clearance(30.0, 250.0, T, 3, 6)
+        cp.set_wall_knobs(proj_w=0.5)
+        near = cp._heading_clearance(30.0, 250.0, T, 3, 6, proj=mask)
+        self.assertLess(near, base)
+        # interior player: no step within 50 px of a wall, identical to off
+        self.assertEqual(cp._heading_clearance(300.0, 250.0, self._T(450.0, 250.0), 3, 6, proj=mask),
+                         cp._heading_clearance(300.0, 250.0, self._T(450.0, 250.0), 3, 6))
+        # a non-projectile threat is never scaled
+        self.assertEqual(cp._heading_clearance(30.0, 250.0, T, 3, 6, proj=np.array([False])), base)
+
+    def test_proj_w_factor_is_exactly_one_minus_w(self):
+        T = self._T(30.0, 100.0)                               # beside the wall, heading N hugs it
+        base = cp._heading_clearance(30.0, 250.0, T, 5, 1)
+        cp.set_wall_knobs(proj_w=0.25)
+        self.assertAlmostEqual(cp._heading_clearance(30.0, 250.0, T, 5, 1, proj=np.array([True])),
+                               0.75 * base)
+
+    def test_proj_w_flips_a_wall_decision_not_an_interior_or_grunt_one(self):
+        def mv(cx, name):
+            return cp.clearance_search(_scene(cx, 250, (cx + 40, 150.0, name, 0.0, 0.0)), 1, 1)[0]
+        self.assertEqual(mv(30.0, "EnforcerBullet"), 1)
+        cp.set_wall_knobs(proj_w=0.5)
+        self.assertNotEqual(mv(30.0, "EnforcerBullet"), 1)
+        self.assertEqual(mv(30.0, "Grunt"), 1)
+        self.assertEqual(mv(300.0, "EnforcerBullet"), 1)
+
+    # K4 -------------------------------------------------------------------
+    def test_wall_least_bad_only_near_a_wall_when_nothing_clears_the_margin(self):
+        for cx, on_mv in ((30.0, 4), (300.0, 1)):
+            sc = _scene(cx, 250, *_ring(cx, 250, 32))
+            cp.set_wall_knobs(least_bad=False)
+            self.assertEqual(cp.clearance_search(sc, 1, 1)[0], 1)
+            cp.set_wall_knobs(least_bad=True)
+            self.assertEqual(cp.clearance_search(sc, 1, 1)[0], on_mv)
+
+    def test_wall_least_bad_does_nothing_when_a_candidate_clears(self):
+        sc = _scene(30, 250, (30.0, 200.0, "EnforcerBullet", 0.0, 0.0))
+        a = cp.clearance_search(sc, 1, 1)
+        cp.set_wall_knobs(least_bad=True)
+        self.assertEqual(cp.clearance_search(sc, 1, 1), a)
 
 
 if __name__ == "__main__":

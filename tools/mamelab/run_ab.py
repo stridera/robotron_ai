@@ -117,6 +117,12 @@ def main():
     ap.add_argument("--b-env", action="append", help="KEY=VALUE arm B only")
     ap.add_argument("--calibration", action="append", help="override LAB_* defect/latency setting, both arms")
     ap.add_argument("--a-name", default="a"); ap.add_argument("--b-name", default="b")
+    ap.add_argument("--only-a", action="store_true",
+                    help="run arm A only (a base batch to be reused with --a-from); arm B is not run")
+    ap.add_argument("--a-from", default=None, metavar="DIR",
+                    help="reuse arm A from an earlier results dir (same prefix, same A name, same seed base, "
+                         "same A env/checkout; deterministic per seed): its files are symlinked in and only "
+                         "arm B runs")
     ap.add_argument("--independent-defects", action="store_true",
                     help="arm B uses a different defect RNG seed (default: same per trial)")
     args = ap.parse_args()
@@ -147,9 +153,35 @@ def main():
         for n in ("mame_lab.py", "mame_score.py", "residual_policy.py", "clearance_planner.py",
                   "robotron_fsm.py", "fsm_evolved_planner_v2_hunt.json"):
             shutil.copy2(DEV / n, out / "source" / n)
+    skip = set()
+    if args.only_a and args.a_from:
+        ap.error("--only-a and --a-from are exclusive")
+    if args.only_a:
+        skip = {1}
+    if args.a_from:
+        src = Path(args.a_from).resolve()
+        sm_ = json.loads((src / "manifest.json").read_text())
+        if (sm_["prefix"], sm_["names"][0], sm_["seed_base"], sm_["port_base"], sm_["cal"], sm_["arm_env"][0],
+                sm_["common_env"], sm_["cap_wave"], sm_["paired_defects"]) != (
+                args.prefix, names[0], args.seed_base, args.port_base, cal, cfg["arm_env"][0],
+                cfg["common_env"], args.cap_wave, cfg["paired_defects"]):
+            ap.error(f"--a-from {src}: manifest differs (prefix, A name, seed, ports, calibration, A env, cap)")
+        man["a_from"] = str(src)
+        for f in src.glob(f"{args.prefix}_{names[0]}_*"):
+            (out / f.name).symlink_to(f)
+        with (src / "episodes.jsonl").open() as fin, (out / "episodes.jsonl").open("a") as fout:
+            for ln in fin:
+                if json.loads(ln)["arm"] == names[0]:
+                    fout.write(ln)
+        skip = {0}
+    man["only_a"] = args.only_a
     (out / "manifest.json").write_text(json.dumps(man, indent=2))
     print(f"[ab] {out}: {args.lab} lab, {args.games}/arm, {args.workers} workers, act={args.act_frames}", flush=True)
     counts, attempts = [0, 0], [0, 0]
+    if 0 in skip:                                   # reused arm A: valid games already on disk
+        counts[0] = attempts[0] = args.games
+    if 1 in skip:
+        counts[1] = attempts[1] = args.games
     budget = max(12, int(args.games * 2 * .05))
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
         while min(counts) < args.games and not STOP.is_set():
@@ -171,6 +203,9 @@ def main():
                       f"last={r['arm']}#{r['trial']} valid={r['valid']} {r['elapsed_s']}s", flush=True)
             if sum(attempts) - sum(counts) > budget:
                 raise SystemExit(f"more than {budget} invalid games; look at {out}/*.out and *.mame.log")
+    if skip == {1}:
+        print(f"[ab] arm A only: done ({counts[0]}/{args.games}); reuse with --a-from {out}", flush=True)
+        return
     arms, excl = load(out, args.prefix)
     rep = summarize(arms, f"{args.prefix}_{names[0]}", args.games)
     rep.update(exclusions=dict(excl), complete=counts == [args.games] * 2, scope="W5-25 band; MAME proxy")

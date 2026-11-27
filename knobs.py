@@ -52,6 +52,12 @@ REGISTRY = OrderedDict([
     ("VSEARCH_DISCOUNT", ("0", "per-tick discount on future danger in the planner (0 = none)")),
     ("VSEARCH_ASMDYN", ("1", "1 = ROM-exact enemy motion in the planner's lookahead (keep on)")),
     ("VSEARCH_LEAST_BAD", ("0", "1 = when every move is unsafe pick the least bad (null on tests)")),
+    ("VSEARCH_WALL_H", ("0", "ticks, 0 = off. Within 50 px of a wall with a spark / tank shell / cruise missile "
+                             "within 200 px, simulate this many ticks per heading instead of 6. Try 10, 14")),
+    ("VSEARCH_WALL_PROJ_W", ("0", "0..1, 0 = off. A projectile's clearance at a simulated step where the player "
+                                  "is within 50 px of a wall is multiplied by (1 - w). Try 0.25, 0.5")),
+    ("VSEARCH_WALL_LEAST_BAD", ("0", "1 = within 50 px of a wall, when no heading clears the margin take the "
+                                     "max-clearance heading instead of keeping the FSM move")),
     ("VSEARCH_FRAMESKIP", ("4", "frames per decision the planner assumes (4 = 15 Hz); the loop "
                                 "rescales this itself from the measured cadence, leave it")),
     # ── FSM (engine/robotron_fsm.py) ──
@@ -84,6 +90,10 @@ REGISTRY = OrderedDict([
     ("FSM_FIRE_FALLBACK_REACH", ("0", "Vision default 250. px, 0 = off. When the FSM has no target, aim at the nearest killable "
                                       "within this reach that is lined up (+-12 deg) with a fire direction "
                                       "instead of along the move direction (which shoots civilians)")),
+    ("FSM_WALL_LEAVE", ("0", "ticks, 0 = off. After this many consecutive ticks within 50 px of a wall, "
+                             "head inward (perpendicular to the wall, diagonal in a corner) when that heading "
+                             "clears the danger radius; until > 90 px from every wall. Not while a family "
+                             "member is within 60 px. Try 15, 30")),
     ("FSM_SAVE_GRUNT", ("0", "N, 0 = off. Endgame farming: with civilians out and only <= N grunts left, "
                              "release the fire stick and rescue (protects the last N grunts from fire when "
                              "<= N+3 killables remain). Ends on: no civilian, Brain/Prog present, grunt within "

@@ -107,6 +107,96 @@ def set_clear_extents(k: float) -> None:
     CLEAR_EXTENTS = float(k)
 
 
+# ── Wall knobs (2026-11, all OFF = byte-identical; console deaths: 44.7% happen within
+# 50 px of a wall, which is 23% of the ticks, and the excess is projectiles + hulks) ──
+# Wall distance is trace_report._wall_distance's: min(x, W-x, y, H-y) on the 665x492
+# planner-pixel field (NOT measured from the 10 px clamp PX_MIN..PY_MAX), near = <= WALL_R.
+_FIELD_W, _FIELD_H = 665.0, 492.0
+WALL_R = 50.0
+WALL_FAR_R = 90.0                      # FSM_WALL_LEAVE hysteresis: leaving ends beyond this
+WALL_PROJ_R = 200.0                    # VSEARCH_WALL_H: a projectile this close arms the long horizon
+WALL_FAMILY_R = 60.0                   # FSM_WALL_LEAVE: no override while a family member is this close
+_WALL_PROJ_NAMES = frozenset(("EnforcerBullet", "Spark", "TankShell", "CruiseMissile"))
+_FAMILY = frozenset(("Mikey", "Mommy", "Daddy"))
+# VSEARCH_WALL_H (ticks, 0 = off): near a wall with a projectile within WALL_PROJ_R,
+# simulate this many ticks per heading instead of CLEAR_H (the decision is lost 0.5-1 s
+# before a wall death, past the 6-tick horizon).
+WALL_H = int(os.environ.get("VSEARCH_WALL_H", "0"))
+# FSM_WALL_LEAVE (consecutive ticks, 0 = off): after this many consecutive ticks within
+# WALL_R of a wall, the heading the planner treats as the FSM's becomes the inward one
+# (perpendicular to the nearest wall, the inward diagonal in a corner) when its clearance
+# is >= CLEAR_DANGER (otherwise the FSM move stands). Stays on until the player is
+# > WALL_FAR_R from every wall. Not applied while a family member is within WALL_FAMILY_R.
+WALL_LEAVE = int(os.environ.get("FSM_WALL_LEAVE", "0"))
+# VSEARCH_WALL_PROJ_W (0..1, 0 = off): a projectile's clearance at a simulated step where
+# the PLAYER is within WALL_R of a wall is multiplied by (1 - w).
+WALL_PROJ_W = float(os.environ.get("VSEARCH_WALL_PROJ_W", "0"))
+# VSEARCH_WALL_LEAST_BAD (0/1): LEAST_BAD, but only while the player is within WALL_R of a wall.
+WALL_LEAST_BAD = os.environ.get("VSEARCH_WALL_LEAST_BAD", "0") == "1"
+_wall_dwell = 0                        # consecutive planner calls within WALL_R of a wall
+_wall_leaving = False                  # FSM_WALL_LEAVE mode engaged
+
+
+def set_wall_knobs(h=None, leave=None, proj_w=None, least_bad=None) -> None:
+    """Set the four wall knobs after import (tests, A/B) and clear the leave state."""
+    global WALL_H, WALL_LEAVE, WALL_PROJ_W, WALL_LEAST_BAD
+    if h is not None:
+        WALL_H = int(h)
+    if leave is not None:
+        WALL_LEAVE = int(leave)
+    if proj_w is not None:
+        WALL_PROJ_W = float(proj_w)
+    if least_bad is not None:
+        WALL_LEAST_BAD = bool(least_bad)
+    reset_wall_state()
+
+
+def reset_wall_state() -> None:
+    """Forget the FSM_WALL_LEAVE dwell count (death / wave change; ChampionBrain.reset)."""
+    global _wall_dwell, _wall_leaving
+    _wall_dwell = 0
+    _wall_leaving = False
+
+
+def wall_distance(x, y) -> float:
+    return min(x, _FIELD_W - x, y, _FIELD_H - y)
+
+
+def inward_heading(x, y):
+    """Heading 1..8 pointing away from the nearest wall: perpendicular to it, or the
+    inward diagonal in a corner (an x wall AND a y wall both within WALL_R). Screen y is
+    down, 1 = N (y decreasing). Defined everywhere (leave mode lasts out to WALL_FAR_R)."""
+    dl, dr, dt, db = x, _FIELD_W - x, y, _FIELD_H - y
+    if min(dl, dr) <= WALL_R and min(dt, db) <= WALL_R:          # corner
+        sx = 1 if dl <= dr else -1                               # +1 = go east
+        sy = 1 if dt <= db else -1                               # +1 = go south
+        return {(1, -1): 2, (1, 1): 4, (-1, 1): 6, (-1, -1): 8}[(sx, sy)]
+    m = min(dl, dr, dt, db)
+    if m == dl:
+        return 3
+    if m == dr:
+        return 7
+    if m == dt:
+        return 5
+    return 1
+
+
+def _wall_step(px, py, sprites):
+    """FSM_WALL_LEAVE bookkeeping, once per planner call. Returns True while the
+    override may apply (leaving mode engaged and no family member within WALL_FAMILY_R)."""
+    global _wall_dwell, _wall_leaving
+    wd = wall_distance(px, py)
+    _wall_dwell = _wall_dwell + 1 if wd <= WALL_R else 0
+    if _wall_leaving and wd > WALL_FAR_R:
+        _wall_leaving = False
+    if not _wall_leaving and _wall_dwell > WALL_LEAVE:
+        _wall_leaving = True
+    if not _wall_leaving:
+        return False
+    r2 = WALL_FAMILY_R * WALL_FAMILY_R
+    return not any(s[2] in _FAMILY and (s[0] - px) ** 2 + (s[1] - py) ** 2 <= r2 for s in sprites)
+
+
 def _box_reach(hx, hy, ux, uy):
     """Distance from a box's centre to its edge along the unit direction (ux, uy)
     (absolute components); hx/hy are half-sizes. Works on numpy arrays."""
@@ -299,13 +389,14 @@ def _classify_threat(name, vx, vy):
     return 1.0, False, spd, False                    # Tank/Spheroid/other
 
 
-def _heading_clearance(px, py, T, d, H, return_argmin=False):
+def _heading_clearance(px, py, T, d, H, return_argmin=False, proj=None):
     """Min weighted clearance if the player commits to heading d for H env-steps.
     T = (tx,ty,vx,vy,w,chase,spd,refl) numpy arrays. Chasers re-aim toward the
     player each step; reflectors mirror off walls with velocity negation
     (asm:7807-7857); others clamp at the border like the game's integrator
     (asm:17308-17327). T may carry two extra arrays (box half-sizes) for
-    CLEAR_EXTENTS. With return_argmin, also returns the BINDING threat index."""
+    CLEAR_EXTENTS. With return_argmin, also returns the BINDING threat index.
+    proj (bool array, only with VSEARCH_WALL_PROJ_W > 0): projectile-class threats."""
     tx, ty, tvx, tvy, w, chase, spd, refl = T[:8]
     ppx, ppy = px, py
     dx_, dy_ = DXY[d]
@@ -339,6 +430,8 @@ def _heading_clearance(px, py, T, d, H, return_argmin=False):
             reach = _box_reach(T[8], T[9], ux, uy) + _box_reach(_PLAYER_HX, _PLAYER_HY, ux, uy)
             dist = np.maximum(0.0, dist - CLEAR_EXTENTS * reach)
         clr = dist / w
+        if proj is not None and wall_distance(ppx, ppy) <= WALL_R:
+            clr = np.where(proj, clr * (1.0 - WALL_PROJ_W), clr)
         if DISCOUNT > 0.0:
             clr = clr * (1.0 + DISCOUNT * step_i)
         i = int(clr.argmin()); m = float(clr[i])
@@ -355,6 +448,7 @@ def _clearance_search_impl(sprites, fsm_mv, first_fire):
     if player is None:
         return fsm_mv, first_fire
     px, py = player[0], player[1]
+    leave = _wall_step(px, py, sprites) if WALL_LEAVE > 0 else False
     xs, ys, vxs, vys, ws, ch, sp, rf, nm = [], [], [], [], [], [], [], [], []
     hxs, hys = [], []
     for s in sprites:
@@ -382,19 +476,33 @@ def _clearance_search_impl(sprites, fsm_mv, first_fire):
          np.array(rf, dtype=bool))
     if CLEAR_EXTENTS > 0.0:
         T += (np.array(hxs), np.array(hys))
-    clr = [_heading_clearance(px, py, T, d, CLEAR_H_EFF) for d in range(1, 9)]
+    H = CLEAR_H_EFF
+    proj = None
+    near_wall = wall_distance(px, py) <= WALL_R
+    if WALL_H > 0 and near_wall:
+        pr2 = WALL_PROJ_R * WALL_PROJ_R
+        if any(n in _WALL_PROJ_NAMES and (x - px) ** 2 + (y - py) ** 2 <= pr2
+               for n, x, y in zip(nm, xs, ys)):
+            H = max(1, int(round(WALL_H / TICK_SCALE)))
+    if WALL_PROJ_W > 0.0:
+        proj = np.array([n in _WALL_PROJ_NAMES for n in nm], dtype=bool)
+    clr = [_heading_clearance(px, py, T, d, H, proj=proj) for d in range(1, 9)]
+    if leave:                                      # FSM_WALL_LEAVE: hand the planner the inward heading
+        inward = inward_heading(px, py)
+        if clr[inward - 1] >= CLEAR_DANGER:
+            fsm_mv = inward
     v_fsm = clr[fsm_mv - 1]
     if v_fsm >= CLEAR_DANGER:                      # FSM heading is safe enough — trust it
         return fsm_mv, first_fire
     cand = [d for d in range(1, 9) if clr[d - 1] >= v_fsm + CLEAR_MARGIN]
     if cand:
         best_d = min(cand, key=lambda d: (_angdist(d, fsm_mv), -clr[d - 1]))
-    elif LEAST_BAD:
+    elif LEAST_BAD or (WALL_LEAST_BAD and near_wall):
         best_d = max(range(1, 9), key=lambda d: clr[d - 1])   # surrounded: least-bad dir
     else:
         best_d = fsm_mv
     if FIREPLAN:
-        _, bi = _heading_clearance(px, py, T, best_d, CLEAR_H_EFF, return_argmin=True)
+        _, bi = _heading_clearance(px, py, T, best_d, H, return_argmin=True, proj=proj)
         bx, by = float(T[0][bi]), float(T[1][bi])
         if nm[bi] != "Hulk" or ((bx - px) ** 2 + (by - py) ** 2) <= FIREPLAN_HULK_R ** 2:
             if not (HULK_CLOSING or SKIP_RECEDING or FIRE_EXCLUDE) or not _fire_blocked(
