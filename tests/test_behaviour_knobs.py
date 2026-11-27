@@ -119,9 +119,9 @@ class OffIsIdenticalTest(unittest.TestCase):
                   "FSM_FIRE_FALLBACK_AIM", "FSM_SPARK_PERP", "FSM_ENF_HUNT", "FSM_SPHEROID_FIRE_R"):
             self.assertIn(k, knobs.REGISTRY)
             self.assertEqual(knobs.REGISTRY[k][0], "0")
+            self.assertIn(k, text)
         self.assertEqual(knobs.REGISTRY["FSM_SAVE_MAX_S"][0], "12")
         self.assertEqual(brain_mod.SAVE_MAX_S, 12.0)
-            self.assertIn(k, text)
 
 
 def _brain(vision, skip_pinned=False, reach_pinned=False, skip_env=False, reach_px=0.0):
