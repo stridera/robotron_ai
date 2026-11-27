@@ -100,6 +100,8 @@ REGISTRY = OrderedDict([
                              "45 px, hulk within 80 px of the civilian, or 12 s used. Try 1")),
     ("FSM_SAVE_MAX_S", ("12", "seconds of game time (ticks x 57.1 ms) FSM_SAVE_GRUNT may hold per wave before "
                               "it locks out; was wall time before 2026-11-26")),
+    ("FSM_SAVE_EXTRA", ("3", "FSM_SAVE_GRUNT's protect stage starts when killables <= N + this. 99 = spare the N "
+                             "farthest grunts for the whole wave (only hold time then counts toward FSM_SAVE_MAX_S)")),
     ("FSM_FIRE_FALLBACK_AIM", ("0", "0/1/2, 0 = off. Replaces only the LAST fire fallback (firing along the move "
                                     "direction when nothing is lined up): 1 = fire toward the nearest enemy/"
                                     "projectile at any range, 2 = toward the best-aligned one within 400 px "

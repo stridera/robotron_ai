@@ -116,9 +116,12 @@ def save_block(a, names, by, out):
     for nm, t in res.items():
         n = t.get("ticks", 0) or 1
         ends = {k[4:]: v for k, v in t.items() if k.startswith("end_")}
+        hends = {k[8:]: v for k, v in t.items() if k.startswith("holdend_")}
         print(f"    {nm}: {t['games']} games, {t.get('ticks', 0)} ticks: protect {100 * t.get('protect', 0) / n:.2f}%, "
               f"hold {100 * t.get('hold', 0) / n:.2f}%, {t.get('starts', 0)} entries "
-              f"({(t.get('protect', 0) + t.get('hold', 0)) / max(t.get('starts', 0), 1):.1f} ticks each); ended by {ends}")
+              f"({(t.get('protect', 0) + t.get('hold', 0)) / max(t.get('starts', 0), 1):.1f} ticks each); ended by {ends}; "
+              f"{t.get('hold_starts', 0)} hold entries ({t.get('hold', 0) / max(t.get('hold_starts', 0), 1):.1f} hold ticks each), "
+              f"hold ended by {hends}")
 
 
 def man_prefix(a):
