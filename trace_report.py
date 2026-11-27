@@ -52,6 +52,12 @@ FREEZE_TICKS = 8     # ticks: the player (and everything else) stands still this
 FREEZE_PX = 3.0      # px: movement below this is "standing still"
 WINDOW_S = 4.5       # s: how far before the HUD death event the collision can be
                      # (animation ~1.5-2 s + respawn blank + HUD delay <= 2 s)
+FROZEN_SEARCH_TICKS = 160   # ticks before the HUD event searched for the frozen scene
+FROZEN_MIN_TICKS = 8        # a frozen run shorter than this is not a death animation
+FROZEN_MIN_DEFINITE = 4     # ...and needs this many ticks that positively match
+FROZEN_MATCH_PX = 2.0       # px: an entity this close to its previous self is "unmoved"
+FROZEN_MATCH_FRAC = 0.8     # fraction of moving entities that must be unmoved
+STATIC_NAMES = frozenset({'Electrode'})   # never move, so they say nothing about a freeze
 
 
 # ── loading ───────────────────────────────────────────────────────────────
@@ -381,11 +387,94 @@ def _locate_collision(rs, idx, window_s):
     return None
 
 
-def _context(rs, idx, gid, deaths_no, window_s):
+def _frozen(a, b):
+    """Is tick b the same scene as tick a? True / False, or None when the ticks
+    carry too little to tell (a blind player and < 2 moving entities).
+
+    Player: if both ticks see it, it must have moved < FREEZE_PX. Entities: at
+    least FROZEN_MATCH_FRAC of the non-static, non-family ones must sit within
+    FROZEN_MATCH_PX of a same-named entity in tick a. A blind tick is NOT
+    evidence of motion -- the dissolving player flickers in and out of
+    detection during the freeze, which is what broke the older locator."""
+    pa, pb = a.get('player'), b.get('player')
+    still = None
+    if pa is not None and pb is not None:
+        still = math.hypot(pa[0] - pb[0], pa[1] - pb[1]) < FREEZE_PX
+        if not still:
+            return False
+    skip = FAMILY | STATIC_NAMES
+    mv = [e for e in b['entities'] if e[2] not in skip]
+    if len(mv) < 2:
+        return still
+    prev = [e for e in a['entities'] if e[2] not in skip]
+    hit = 0
+    for e in mv:
+        for f in prev:
+            if (f[2] == e[2] and abs(f[0] - e[0]) < FROZEN_MATCH_PX
+                    and abs(f[1] - e[1]) < FROZEN_MATCH_PX):
+                hit += 1
+                break
+    return hit / len(mv) >= FROZEN_MATCH_FRAC
+
+
+def _locate_frozen(rs, idx):
+    """Collision tick from the frozen scene, or None.
+
+    At the collision the whole scene (player, enemies, projectiles) stands
+    still for ~30 ticks while the player sprite dissolves, then blanks. Find
+    the latest run of frozen ticks before the HUD event that is long enough
+    and is followed by the blank (player blind or entities collapsing). The
+    collision is the last LIVE tick: the one before the run starts, backed up
+    to a tick where the player is visible. Unlike _locate_collision this
+    tolerates blind ticks inside the run (measured on the console's
+    2026-11 sessions: that gap made the older test fail on 53% of deaths,
+    and the fallback it then used inflated UNSEEN from 11% to 26%)."""
+    lo = max(1, idx - FROZEN_SEARCH_TICKS)
+    fr = {j: _frozen(rs[j - 1], rs[j]) for j in range(lo, idx + 1)}
+    j = idx
+    while j >= lo:
+        if fr[j] is not True:
+            j -= 1
+            continue
+        e = j
+        s = j
+        while s - 1 >= lo and fr[s - 1] is not False:
+            s -= 1
+        while s < e and fr[s] is None:
+            s += 1
+        n_true = sum(1 for q in range(s, e + 1) if fr[q] is True)
+        if e - s + 1 >= FROZEN_MIN_TICKS and n_true >= FROZEN_MIN_DEFINITE:
+            n0 = max(1, len(rs[s]['entities']))
+            blank = any(rs[m].get('player') is None or len(rs[m]['entities']) <= 0.4 * n0
+                        for m in range(e + 1, min(len(rs), e + 45)))
+            if blank:
+                k = s - 1
+                while k > s - 6 and k > 0 and rs[k].get('player') is None:
+                    k -= 1
+                if rs[k].get('player') is not None:
+                    return k, e - s + 1
+        j = s - 1
+    return None
+
+
+def _context(rs, idx, gid, deaths_no, window_s, legacy=True):
+    """Death record at the HUD event rs[idx]. `located_by` says how the
+    collision tick was found: 'frozen_scene' (the default locator),
+    'freeze_run' (the older still-player test, tried when the frozen scene
+    is not found), 'fallback' (last visible tick before the HUD event, no
+    freeze seen; the killer there is unreliable). `fallback` is True only
+    for the last. With legacy=True the record also carries `legacy`: what
+    the pre-2026-11 locator alone would have said, for comparison."""
     t_ev = rs[idx]['t']
-    k = _locate_collision(rs, idx, window_s)
-    fallback = k is None
-    if fallback:
+    k, how, freeze_len = None, None, None
+    old_k = _locate_collision(rs, idx, window_s)      # the older locator, once
+    hit = _locate_frozen(rs, idx)
+    if hit is not None:
+        k, freeze_len = hit
+        how = 'frozen_scene'
+    elif old_k is not None:
+        k, how = old_k, 'freeze_run'
+    if k is None:
         # no freeze found: the last visible tick before the event
         lo = idx
         while lo > 0 and t_ev - rs[lo]['t'] <= window_s:
@@ -394,7 +483,31 @@ def _context(rs, idx, gid, deaths_no, window_s):
         while k > lo and rs[k].get('player') is None:
             k -= 1
         if rs[k].get('player') is None:
-            return dict(game=gid, death=deaths_no, t=t_ev, located=False)
+            return dict(game=gid, death=deaths_no, t=t_ev, located=False, located_by=None)
+        how = 'fallback'
+    rec = _context_at(rs, idx, gid, deaths_no, k, how == 'fallback')
+    rec['located_by'] = how
+    rec['freeze_ticks'] = freeze_len
+    if legacy:
+        old = old_k
+        if old is None:
+            lo = idx
+            while lo > 0 and t_ev - rs[lo]['t'] <= window_s:
+                lo -= 1
+            old = idx
+            while old > lo and rs[old].get('player') is None:
+                old -= 1
+        if rs[old].get('player') is None:
+            rec['legacy'] = None
+        else:
+            lc = _context_at(rs, idx, gid, deaths_no, old, old_k is None)
+            rec['legacy'] = dict(fallback=lc['fallback'], killer=lc['killer'], near_wall=lc['near_wall'],
+                                 wall_distance=lc['wall_distance'])
+    return rec
+
+
+def _context_at(rs, idx, gid, deaths_no, k, fallback):
+    t_ev = rs[idx]['t']
     r = rs[k]
     p = r['player']
     lethal = [e for e in r['entities'] if e[2] not in FAMILY]
@@ -437,6 +550,11 @@ def death_summary(ctxs):
     return dict(
         deaths=len(ctxs), located=len(located),
         fallback_located=sum(1 for c in located if c.get('fallback')),
+        located_by=dict(Counter(c.get('located_by') for c in located)),
+        legacy_unseen_frac=round(sum(1 for c in located if (c.get('legacy') or {}).get('killer') == 'UNSEEN')
+                                 / len(located), 3),
+        legacy_near_wall_frac=round(sum(1 for c in located if (c.get('legacy') or {}).get('near_wall'))
+                                    / len(located), 3),
         near_wall_frac=round(sum(c['near_wall'] for c in located) / len(located), 3),
         unseen_frac=round(killers.get('UNSEEN', 0) / len(located), 3),
         killers={k: v for k, v in killers.most_common()},
@@ -517,6 +635,11 @@ def format_report(rep):
     if ds.get('located'):
         L.append(f"deaths: {ds['deaths']} HUD events, {ds['located']} located "
                  f"({ds['fallback_located']} without a visible death freeze)")
+        lb = ds.get('located_by') or {}
+        L.append(f"  located by: frozen scene {lb.get('frozen_scene', 0)}, still-player run "
+                 f"{lb.get('freeze_run', 0)}, fallback {lb.get('fallback', 0)}"
+                 f"   (older locator alone: UNSEEN {ds.get('legacy_unseen_frac', 0):.0%}, "
+                 f"near wall {ds.get('legacy_near_wall_frac', 0):.0%})")
         L.append(f"  near wall (<{WALL_R:.0f} px): {ds['near_wall_frac']:.0%}   "
                  f"killer UNSEEN (nothing lethal within {KILL_R:.0f} px): {ds['unseen_frac']:.0%}   "
                  f"blind >=3 of last 15 ticks: {ds['blind_before_frac']:.0%}")

@@ -433,6 +433,12 @@ class TraceReportTest(unittest.TestCase):
         self.assertEqual(ctx['wall_distance'], 20.0)
         self.assertEqual(ctx['wave'], 4)
         self.assertAlmostEqual(ctx['seconds_before_hud'], 24 / 15, delta=0.01)
+        # a clean death: the frozen-scene locator and the older one agree
+        self.assertEqual(ctx['located_by'], 'frozen_scene')
+        self.assertEqual(ctx['freeze_ticks'], 20)
+        self.assertEqual(ctx['legacy']['killer'], 'Grunt')
+        self.assertFalse(ctx['legacy']['fallback'])
+        self.assertEqual(ds['located_by'], {'frozen_scene': 1})
         text = trace_report.format_report(rep)
         self.assertIn('reversal response: median +2', text)
         self.assertIn('killers: Grunt 1', text)
@@ -460,6 +466,62 @@ class TraceReportTest(unittest.TestCase):
         rep = trace_report.analyse(self.d)
         self.assertEqual(rep['death_contexts'][0]['killer'], 'UNSEEN')
         self.assertEqual(rep['deaths']['unseen_frac'], 1.0)
+
+    def _write(self, rows):
+        with open(os.path.join(self.d, 'decisions.jsonl'), 'w', encoding='utf-8') as f:
+            for r in rows:
+                f.write(json.dumps(r) + '\n')
+
+    def test_blind_flicker_inside_the_freeze(self):
+        # The dissolving player drops out of detection for a tick or two during
+        # the freeze. The older locator needed 8 consecutive visible still
+        # ticks, failed, and fell back to the END of the freeze, where the
+        # killer is gone (UNSEEN, wrong time). The collision is still tick 349.
+        rows = _synthetic_rows()
+        for k in (353, 358, 364):
+            rows[k]['player'] = None
+        self._write(rows)
+        rep = trace_report.analyse(self.d)
+        ctx = rep['death_contexts'][0]
+        self.assertEqual(ctx['located_by'], 'frozen_scene')
+        self.assertFalse(ctx['fallback'])
+        self.assertEqual(ctx['killer'], 'Grunt')
+        self.assertAlmostEqual(ctx['seconds_before_hud'], 24 / 15, delta=0.01)
+        self.assertEqual(ctx['wall_distance'], 20.0)
+        self.assertTrue(ctx['legacy']['fallback'])         # what the old code did
+        self.assertEqual(rep['deaths']['located_by'], {'frozen_scene': 1})
+        self.assertIn('frozen scene 1', trace_report.format_report(rep))
+
+    def test_blind_flicker_with_moving_enemies_in_the_scene(self):
+        # several moving enemies: the scene match (not just the player) decides
+        rows = _synthetic_rows()
+        for k, r in enumerate(rows):
+            if 340 <= k < 370:
+                far = [[100.0 + 3 * min(k, 349), 50.0, 'Hulk'], [500.0 - 3 * min(k, 349), 400.0, 'Grunt']]
+                r['entities'] = list(r['entities']) + far
+        for k in (352, 361):
+            rows[k]['player'] = None
+        self._write(rows)
+        ctx = trace_report.analyse(self.d)['death_contexts'][0]
+        self.assertEqual(ctx['located_by'], 'frozen_scene')
+        self.assertEqual(ctx['killer'], 'Grunt')
+        self.assertAlmostEqual(ctx['seconds_before_hud'], 24 / 15, delta=0.01)
+
+    def test_live_scene_is_not_a_freeze(self):
+        # enemies keep moving through ticks 340-369 and the player keeps moving
+        # too: no freeze anywhere, so no locator may claim one
+        rows = _synthetic_rows()
+        for k, r in enumerate(rows):
+            if 340 <= k < 370:
+                r['entities'] = [[100.0 + 7 * k, 50.0, 'Hulk'], [500.0 - 7 * k, 400.0, 'Grunt'],
+                                 [35.0, 200.0, 'Grunt']]
+                r['player'] = [20.0 + 9 * (k % 2), 200.0 + 9 * (k % 3)]
+        self._write(rows)
+        rep = trace_report.analyse(self.d)
+        ctx = rep['death_contexts'][0]
+        self.assertEqual(ctx['located_by'], 'fallback')
+        self.assertTrue(ctx['fallback'])
+        self.assertEqual(rep['deaths']['fallback_located'], 1)
 
 
 if __name__ == '__main__':
