@@ -92,8 +92,13 @@ _NO_FALLBACK_AIM = frozenset(("Player", "Mikey", "Mommy", "Daddy", "Hulk", "Elec
 # ticks at the console's 57.1 ms reference tick (harness.REF_TICK_S; the harness
 # keeps save_tick_scale in step with its tick-count duration scale, 1.0 by default).
 # FSM_SAVE_MAX_S (default 12) sets the cap.
+# FSM_SAVE_EXTRA (default 3): the protect stage starts when killables <= N + this. With a
+# large value (99) the N farthest grunts are spared from the moment a civilian is out
+# and a grunt exists, and everything else is shot as usual; hold still needs the spared
+# grunts to be the only killables left. In that early-protect variant (> 3) only HOLD time
+# counts toward the cap, so a long protect stage cannot lock save mode out before the endgame.
 SAVE_GRUNT = int(os.environ.get("FSM_SAVE_GRUNT", "0"))
-SAVE_EXTRA_KILLABLES = 3
+SAVE_EXTRA_KILLABLES = int(os.environ.get("FSM_SAVE_EXTRA", "3"))
 SAVE_EXIT_R, SAVE_REENTER_R, SAVE_HULK_R = 45.0, 60.0, 80.0
 SAVE_MAX_S = float(os.environ.get("FSM_SAVE_MAX_S", "12"))
 SAVE_REF_TICK_S = 0.0571      # = harness.REF_TICK_S (the console decision tick)
@@ -356,6 +361,9 @@ class ChampionBrain:
     def _save_reset(self):
         if getattr(self, "save_active", False):          # lab counter: save mode cut off by a death / new wave
             self.save_stats["end_reset"] = self.save_stats.get("end_reset", 0) + 1
+        if getattr(self, "save_mode_prev", 0) == 2:
+            self.save_stats["holdend_reset"] = self.save_stats.get("holdend_reset", 0) + 1
+        self.save_mode_prev = 0      # 0 off / 1 protect / 2 hold on the last tick
         self.save_active = False     # save mode engaged on the last tick
         self.save_used = 0.0         # game seconds (ticks x reference tick) of save mode this wave
         self.save_locked = False
@@ -397,7 +405,7 @@ class ChampionBrain:
                     prot = tuple((s[0], s[1], s[2]) for s in keep)
                     mode = 2 if (not other_k and len(grunts) <= n) else 1
         if mode:
-            if self.save_active:
+            if self.save_active and (mode == 2 or SAVE_EXTRA_KILLABLES <= 3):
                 self.save_used += SAVE_REF_TICK_S / self.save_tick_scale
             if self.save_used > SAVE_MAX_S:
                 self.save_locked, mode, prot, why = True, 0, (), "cap"
@@ -411,6 +419,12 @@ class ChampionBrain:
             st["end_" + why] = st.get("end_" + why, 0) + 1
         if mode and not self.save_active:
             st["starts"] = st.get("starts", 0) + 1
+        if mode == 2 and self.save_mode_prev != 2:
+            st["hold_starts"] = st.get("hold_starts", 0) + 1
+        if self.save_mode_prev == 2 and mode != 2:
+            k = "holdend_" + (why if mode == 0 else "to_protect")
+            st[k] = st.get(k, 0) + 1
+        self.save_mode_prev = mode
         self.save_active = bool(mode)
         return mode, prot
 

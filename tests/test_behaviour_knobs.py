@@ -37,6 +37,7 @@ def _all_off():
     cp.set_clear_extents(0.0)
     brain_mod.FIRE_FALLBACK_REACH = 0.0
     brain_mod.SAVE_GRUNT = 0
+    brain_mod.SAVE_EXTRA_KILLABLES = 3
     cp.set_fire_alt(False)
     cp.set_fireplan(False)
     cp.set_margins(18, 10)
@@ -122,6 +123,8 @@ class OffIsIdenticalTest(unittest.TestCase):
             self.assertIn(k, text)
         self.assertEqual(knobs.REGISTRY["FSM_SAVE_MAX_S"][0], "12")
         self.assertEqual(brain_mod.SAVE_MAX_S, 12.0)
+        self.assertEqual(knobs.REGISTRY["FSM_SAVE_EXTRA"][0], "3")
+        self.assertEqual(brain_mod.SAVE_EXTRA_KILLABLES, 3)
 
 
 def _brain(vision, skip_pinned=False, reach_pinned=False, skip_env=False, reach_px=0.0):
@@ -505,6 +508,39 @@ class SaveGruntTest(Base):
         self.tick([self.FAR_GRUNT])
         self.assertEqual(st["end_no_civilian"], 1)
         self.assertEqual(st["ticks"], 7)
+
+    CROWD = [(560.0, 60.0, "Grunt", 0.0, 0.0), (80.0, 60.0, "Grunt", 0.0, 0.0), (600.0, 400.0, "Grunt", 0.0, 0.0),
+             (80.0, 430.0, "Grunt", 0.0, 0.0), (330.0, 30.0, "Grunt", 0.0, 0.0), (330.0, 470.0, "Grunt", 0.0, 0.0)]
+
+    def test_extra_default_waits_for_few_killables_and_99_protects_early(self):
+        self.assertEqual(self.tick([self.MOMMY] + self.CROWD)[1], self.tick([self.MOMMY] + self.CROWD)[1])
+        self.assertFalse(self.b.save_active)                    # 6 grunts > 1 + 3: normal killing
+        self.assertEqual(self.b.save_stats.get("end_too_many_killables", 0), 0)
+        brain_mod.SAVE_EXTRA_KILLABLES = 99
+        self.b.reset()
+        self.tick([self.MOMMY] + self.CROWD)
+        self.assertTrue(self.b.save_active)
+        self.assertEqual(self.b.save_stats["protect"], 1)       # protect, not hold: other grunts are still shot
+        self.assertEqual(len(cp.FIRE_EXCLUDE), 1)               # one spared grunt (N = 1): the farthest
+
+    def test_early_protect_only_counts_hold_time_toward_the_cap(self):
+        brain_mod.SAVE_EXTRA_KILLABLES = 99
+        for _ in range(400):                                    # far past 12 s of protect
+            self.tick([self.MOMMY] + self.CROWD)
+        self.assertFalse(self.b.save_locked)
+        self.assertEqual(self.b.save_stats.get("hold", 0), 0)
+        first_shot, _ = self._holds_before_cap()                # now the hold stage: ~210 ticks to the cap
+        self.assertTrue(209 <= first_shot <= 213, first_shot)
+        st = self.b.save_stats
+        self.assertEqual(st["hold_starts"], 1)
+        self.assertEqual(st["holdend_cap"], 1)
+
+    def test_hold_stats_count_how_hold_ended(self):
+        for _ in range(3):
+            self.tick([self.MOMMY, self.FAR_GRUNT])
+        self.tick([self.MOMMY, (335.0, 250.0, "Grunt", 0.0, 0.0)])
+        st = self.b.save_stats
+        self.assertEqual((st["hold_starts"], st["holdend_grunt_close"]), (1, 1))
 
     def test_protect_stage_spares_the_farthest_grunt_but_shoots_the_rest(self):
         near, far = (420.0, 250.0, "Grunt", 0.0, 0.0), (300.0, 40.0, "Grunt", 0.0, 0.0)
