@@ -1,7 +1,7 @@
 # What we already tried: the Robotron bot idea ledger
 
 **For:** anyone with an idea for making the bot play deeper.
-**Covers:** March to September 2026. **Current as of:** 2026-09-14.
+**Covers:** March to November 2026. **Current as of:** 2026-11-27.
 **Engineering version:** [STATE_OF_PLAY.md](STATE_OF_PLAY.md).
 
 This is every change we've tried on the bot since March 2026, what happened when
@@ -373,6 +373,43 @@ failure. The bot makes the same mistakes, just more often.
 </details>
 
 <details>
+<summary><a id="wall-round-nov13"></a>❌ <b>The wall round (Nov 13)</b>: four wall-specific knobs, all lost; wall deaths are not a separate problem</summary>
+
+**The idea.** The console diagnosis keeps saying the same thing: **23% of ticks are
+spent within 50 px of a wall, and 44.7% of deaths happen there**, and the planner has
+no wall term at all when no projectile is within 150 px. If the wall is where the bot
+dies, give the wall its own handling. Four knobs, all default off, each aimed at one
+way the bot could be failing there.
+
+**The test.** MAME lab, package brain, ACT 8, 300 paired games per arm, the same seeds
+in every arm (base: 13.26 mean wave, 1.188 deaths/wave, NET −0.226). A new lab
+instrument logs every tick's wall distance and every death's nearest wall, so the
+test reports wall deaths and interior deaths separately.
+
+| Knob | What it does | NET vs base (paired 95%) |
+|---|---|---|
+| `VSEARCH_WALL_H` 10 / 14 | near a wall with a projectile within 200 px, look 10 / 14 ticks ahead instead of 6 | **−0.027** [−0.049, −0.004] / **−0.036** [−0.060, −0.013] |
+| `FSM_WALL_LEAVE` 15 / 30 | after 15 / 30 ticks in a row at a wall, head for open floor | −0.012 / −0.004 (both flat; waves −0.9 at 15) |
+| `VSEARCH_WALL_PROJ_W` 0.25 / 0.5 | a projectile counts 25% / 50% closer at any simulated step spent at a wall | **−0.029 / −0.028** |
+| `VSEARCH_WALL_LEAST_BAD` | at a wall, when no heading clears the margin take the best one instead of keeping the FSM's | −0.025 |
+
+**What the instrument showed.** `WALL_PROJ_W` did exactly what it was built to do:
+wall deaths per wave fell from 0.381 to 0.344 (0.25) and 0.302 (0.5). **Interior
+deaths per wave rose from 0.807 to 0.859 and 0.914**, by more than the wall deaths
+fell. The bot left the wall, and the deaths followed it into the room. Where it was measured,
+wall exposure barely moved (16.2% of band ticks in the base arm; `WALL_H` 16.2-16.6%,
+`WALL_LEAVE` 15.6%).
+
+**Conclusion.** The wall is a symptom of projectile pressure, not a cause. The bot
+ends up at a wall because that is where the spark traffic pushes it, and the death
+follows the player wherever it goes. Wall deaths cannot be fixed separately from the
+projectile problem; this closes the "repeat the September wall tests on a fixed farm"
+line in [§6](#6-whats-still-open) (the lab here is the fixed one). The earlier
+September wall-repulsion loss stands, now with a mechanism.
+
+</details>
+
+<details>
 <summary><a id="head-for-the-most-open-space"></a>❌ <b>Head for the most open space</b>: −2.71 waves on MAME</summary>
 
 **The idea.** Instead of any safe move, always run to the biggest open area.
@@ -601,6 +638,78 @@ theory was ruled out at the same time.
 </details>
 
 ### Shooting and target choice
+
+<details>
+<summary><a id="nov26-round"></a>❌ <b>The Nov 26 round</b>: fire at something when nothing is lined up, dodge sparks sideways, hunt the enforcer, shoot sphereoids from afar, spare the last grunt. Twelve arms, none better than base</summary>
+
+**The ideas.** Five default-off knobs, written from the console data and the ROM notes
+(`docs/ENEMY_MODEL.md`), screened as a batch.
+
+- **Aim the fallback shot** (`FSM_FIRE_FALLBACK_AIM`). When the FSM has no target and no enemy is
+  lined up with one of the 8 fire directions, the gun fired along the *move* direction. On the console
+  that is 28% of shots hitting nothing and 3.8% pointing at nothing but a civilian (Eric noticed the bot
+  "shooting at the civilian it is walking to"), while enemies were somewhere on screen 80-90% of the time.
+  Mode 1 fires at the nearest enemy or projectile in its 8-way direction (led, any range); mode 2 at the
+  best-aligned one within 400 px.
+- **Spark dodge sideways** (`FSM_SPARK_PERP`). Sparks never re-home and curve a fixed amount (ROM), so
+  step perpendicular to an approaching spark, on the side of its path you are already on, instead of
+  straight away. The "hug and sidestep beats fleeing" idea from the enemy model, never tried as such.
+- **Hunt the enforcer** (`FSM_ENF_HUNT`, 90 / 140 px standoff). When nothing forces a dodge and no
+  civilian is close, walk to the nearest enforcer (the spark launcher) before any long-range rescue.
+- **Shoot sphereoids from far away** (`FSM_SPHEROID_FIRE_R`, 300 / 450 px). Not a repeat of
+  [spawners first](#shoot-spawners-first), which only ever fired at brains in code, but it is the
+  Sep 6 farm test's cousin (sphereoids and quarks up to 300 px, NET −0.021).
+- **Spare the last grunt** (`FSM_SAVE_GRUNT`, the Nov 3 knob, re-tested because its Nov 3 screen was
+  invalid: the 12 s cap counted wall time, which never expires under the fast lab). The cap now counts
+  game ticks (`FSM_SAVE_MAX_S`), and an early-protect variant (`FSM_SAVE_EXTRA=99`) was added.
+
+**The test.** MAME lab, package brain, ACT 8, 300 paired games per arm on the Nov 13 seeds (base:
+13.26 mean wave, 1.188 deaths/wave, NET −0.226, rescues 7.53/wave). A 20-game sanity run of the new
+code on two hosts was bit-identical to the Nov 13 base and to each other, so that base arm was reused.
+
+| arm | mean wave | d/w | NET | NET vs base (paired 95%) | waves vs base (paired 95%) |
+|---|---|---|---|---|---|
+| `FIRE_FALLBACK_AIM=1` | 13.15 | 1.182 | −0.233 | −0.010 [−0.035, +0.016] | −0.11 [−0.93, +0.68] |
+| `FIRE_FALLBACK_AIM=2` | 12.93 | 1.173 | −0.236 | −0.008 [−0.033, +0.017] | −0.32 [−1.13, +0.47] |
+| `SPARK_PERP=1` | 12.63 | 1.199 | −0.248 | −0.022 [−0.048, +0.004] | −0.62 [−1.40, +0.16] |
+| `ENF_HUNT=90` | 12.06 | 1.159 | −0.258 | **−0.032** [−0.054, −0.009] | **−1.20** [−1.99, −0.41] |
+| `ENF_HUNT=140` | 11.80 | 1.184 | −0.265 | **−0.039** [−0.064, −0.014] | **−1.46** [−2.19, −0.72] |
+| `SPHEROID_FIRE_R=300` | 12.65 | 1.195 | −0.253 | **−0.028** [−0.051, −0.004] | −0.60 [−1.38, +0.17] |
+| `SPHEROID_FIRE_R=450` | 12.50 | 1.184 | −0.249 | −0.023 [−0.048, +0.002] | −0.76 [−1.55, +0.02] |
+| `SAVE_GRUNT=1` | 12.68 | 1.191 | −0.241 | −0.016 [−0.039, +0.009] | −0.60 [−1.32, +0.13] |
+| `SAVE_GRUNT=2` | 12.46 | 1.204 | −0.254 | **−0.028** [−0.053, −0.004] | −0.77 [−1.54, −0.01] |
+| `SAVE_GRUNT=1`, cap 6 s | 12.70 | 1.189 | −0.241 | −0.015 [−0.039, +0.008] | −0.56 [−1.27, +0.19] |
+| `SAVE_GRUNT=1`, early protect | 12.71 | 1.199 | −0.250 | −0.024 [−0.047, −0.000] | −0.53 [−1.27, +0.21] |
+| `SAVE_GRUNT=2`, early protect | 12.46 | 1.206 | −0.262 | **−0.037** [−0.061, −0.012] | −0.82 [−1.61, −0.01] |
+
+Not one arm had a positive NET, so none went to confirmation.
+
+**The fallback shot.** Aiming it removed 0.02 deaths per wave from enforcer bullets (0.368 to 0.342 and
+0.355) and left grunts, hulks and shells where they were (total 1.188 to 1.182 and 1.173), but it also
+costs score (23.7k and 23.4k per wave against 24.1k), and NET ends a hair below base. The 28% of shots
+hitting nothing are not a free lunch: the shots that go along the move direction were doing something.
+
+**Enforcer hunt.** It cut interior deaths and added wall deaths (0.381 to 0.456 per wave at 140 px) and
+cost rescues (7.16 against 7.53 per wave at 90 px). Walking at the launcher costs more than the launcher's
+sparks save.
+
+**Sparing the last grunt.** The question was whether a spared grunt buys rescue time. It does not,
+because save mode almost never gets going. With the shipped rule (protect once 4 or fewer killables
+remain) the knob was active on 2% of ticks and each stay lasted 3 ticks; hold, the stage that actually
+releases the gun, was 0.3% of ticks. It ended mostly because the killable count went back above the
+limit (new arrivals), because a hulk came within 80 px of the civilian, or because the spared grunt was
+gone; a grunt reaching the player ended only 2% of stays. With early protect (spare the farthest grunt
+for the whole wave) protect covers 25% of ticks, 60% of its stays end on a hulk near the civilian (19% on a
+grunt reaching the player), and
+hold still happens on 0.35-0.58% of ticks for about 3 ticks at a time. Rescues per wave were 7.47-7.48 against
+7.53 in every variant. Nothing is saved and shots are given up.
+
+**Conclusion.** Everything here lost or tied. All twelve arms have a negative NET point estimate and
+the base arm is not a lucky draw (it reproduces the Nov 13 base bit for bit on two hosts); a bot tuned by
+hand and A/B for months is simply at a local optimum where small steering and targeting changes cost more
+than they win. All five knobs stay in the code, off, for anyone who wants a console test.
+
+</details>
 
 <details>
 <summary><a id="shoot-spawners-first"></a>❌ <b>Shoot spawners first</b>: 6 attempts; it always costs score and never cuts deaths</summary>
@@ -1318,7 +1427,7 @@ accident.
 |---|---|---|
 | **Find out what actually kills the bot on the console** (round 15, instrumented) | On Eric's console the bot has sat at waves 9-12 through rounds 12-14 while the emulator went from 13 to 30 with the same code. At equal waves it earns the same score but loses lives ~1.5x as fast, starting in waves 2-5. None of the summary numbers we get back (timing, capture freshness, geometry, scoreboard) differ, and no console run has ever recorded what was next to the player when it died. Round 15 records every decision and the frames around each death; the analysis compares the console to the emulator's own death profile (52% at a wall, 18% killer not visible, sparks 31%). The GPT Astra weekend screens (Sept 12-14, twelve emulator changes) found nothing, which makes this the open question. | **High that it tells us where to look; only Eric can run it** |
 | **Lower-delay capture on the console** | Goes straight at the remaining problem. One rig showed 40% duplicate frames. Only Eric can test this. | **Moderate, and cheap to try** |
-| **Re-run the wall-repulsion and open-space tests on the fixed farm** | The only direct September tests ran on a farm build with rescue-seeking off. About an hour of farm time. | Low (every related test lost), but cheap |
+| ~~Re-run the wall-repulsion and open-space tests on the fixed farm~~ | Done Nov 13 on the MAME lab: four wall knobs, all lost ([the wall round](#wall-round-nov13)). | Closed |
 | **An exact game model + look-ahead over whole move sequences** | Planned on MAME in July; the data plumbing was built, the model never was. It's the one planner idea aimed at beating the perfect-information bot's late waves. | Low to moderate; weeks of work |
 | **"Clear a route, then take it"** (plan moves and shots together) | [Shoot the launcher](#shoot-the-launcher-boxing-you-in) is a narrow version and it won on video. The general version is untested. | Low to moderate |
 | 30 Hz decisions *with* eye-sync and the faster detector | 30 Hz was only tested before eye-sync existed | Low, but cheap |

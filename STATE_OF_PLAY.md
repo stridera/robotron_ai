@@ -827,6 +827,15 @@ per-class conf table (score −2.5k/wave); gates 0.05 (FP flood); ROBOTRON_FOVEA
 ES on the proxy (24-48 games/candidate, random walk) and on Xenia vision
 (evolve_fsm.py, 8 games/eval, 12 generations, parity).
 
+**2026-11 knob screens (MAME lab, package brain, ACT 8, 300 paired games per arm; all default OFF, all
+closed, numbers in WHAT_WE_TRIED.md "The wall round" and "The Nov 26 round").** Nov 13: VSEARCH_WALL_H 10/14
+(NET -0.027/-0.036), FSM_WALL_LEAVE 15/30 (-0.012/-0.004), VSEARCH_WALL_PROJ_W 0.25/0.5 (-0.029/-0.028),
+VSEARCH_WALL_LEAST_BAD (-0.025). Nov 26: FSM_FIRE_FALLBACK_AIM 1/2 (-0.010/-0.008), FSM_SPARK_PERP (-0.022),
+FSM_ENF_HUNT 90/140 (-0.032/-0.039), FSM_SPHEROID_FIRE_R 300/450 (-0.028/-0.023), FSM_SAVE_GRUNT 1/2
+(-0.016/-0.028; with FSM_SAVE_MAX_S=6 -0.015; with FSM_SAVE_EXTRA=99 -0.024/-0.037). FSM_SAVE_GRUNT's cap
+(FSM_SAVE_MAX_S, default 12) now counts game ticks, not wall time. Still ON in vision: FSM_FIRE_SKIP_RECEDING=1
+and FSM_FIRE_FALLBACK_REACH=250 (2026-11, see ERIC_HANDOFF.md section 4).
+
 **Previously listed as "unverified" — all resolved from the campaign notes on
 2026-09-10:**
 
