@@ -112,6 +112,7 @@ def play_game(env, brain, arm, game_id, out_path, stepcap, rng, cap_wave):
                          'score': score_now - wave_score0, 'src': 'mame_lab_pkg'})
 
     wall = wallstats.WallTracker(game_id)            # wall-death instrument (docs/MAME_LAB.md)
+    save0 = dict(getattr(brain, 'save_stats', {}))   # FSM_SAVE_GRUNT counters at game start
     while steps < stepcap:
         packet = env._last_packet
         h = parse_header(packet)
@@ -170,6 +171,8 @@ def play_game(env, brain, arm, game_id, out_path, stepcap, rng, cap_wave):
         if term or trunc:
             break
     log_wave(prev_wave, sm.value)
+    st = getattr(brain, 'save_stats', {})
+    wall.save = {k: v - save0.get(k, 0) for k, v in st.items() if v - save0.get(k, 0)}
     wall.write(out_path + wallstats.SUFFIX)
     with open(out_path, "a") as f:
         for r in rows:

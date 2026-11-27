@@ -31,7 +31,7 @@ def agg(games):
         return None
     d = sum(g["d"] for g in games) / n
     s = sum(g["s"] for g in games) / n
-    return dict(dw=d, spw=s, net=s / 25000 - d)
+    return dict(dw=d, spw=s, net=s / 25000 - d, rpw=sum(g.get("r", 0) for g in games) / n)
 
 
 def waves(games):
@@ -94,6 +94,31 @@ def wall_block(a, names, by, common, band, boot, out):
         d = res["detail"][nm]
         print(f"    {nm}: {d['wall_deaths']} wall deaths ({d['corner_deaths']} corner), median dwell {d['median_dwell']} ticks;"
               f" nearest threat at wall {d['killers_wall']}; interior {d['killers_interior']}")
+
+
+def save_block(a, names, by, out):
+    """FSM_SAVE_GRUNT counters (brain.save_stats, written to the walllog as kind "save"):
+    share of ticks in protect / hold mode, how save mode ended, per arm. Silent when absent."""
+    res = {}
+    for i, nm in enumerate(names):
+        tot, ng = Counter(), 0
+        for t, g in by[i].items():
+            port = int(g["game"].rsplit("-", 2)[1])
+            w = wallstats.load_game(a.directory / f"{man_prefix(a)}_{nm}_{port}.jsonl{wallstats.SUFFIX}", (0, 999))
+            if w is not None:
+                tot.update(w["save"]); ng += 1
+        if tot.get("protect") or tot.get("hold") or any(k.startswith("end_") for k in tot):
+            res[nm] = dict(games=ng, **tot)
+    if not res:
+        return
+    out["save"] = res
+    print("  save mode (FSM_SAVE_GRUNT; all waves, whole games):")
+    for nm, t in res.items():
+        n = t.get("ticks", 0) or 1
+        ends = {k[4:]: v for k, v in t.items() if k.startswith("end_")}
+        print(f"    {nm}: {t['games']} games, {t.get('ticks', 0)} ticks: protect {100 * t.get('protect', 0) / n:.2f}%, "
+              f"hold {100 * t.get('hold', 0) / n:.2f}%, {t.get('starts', 0)} entries "
+              f"({(t.get('protect', 0) + t.get('hold', 0)) / max(t.get('starts', 0), 1):.1f} ticks each); ended by {ends}")
 
 
 def man_prefix(a):
@@ -160,7 +185,8 @@ def main():
     print(f"{prefix}  arms A={names[0]} B={names[1]}  band W{a.band[0]}-{a.band[1]}  paired trials={len(common)}")
     for nm, v in out["arms"].items():
         print(f"  {nm:>10}: n={v['games']:4d} meanW={v['mean_wave']:6.2f} medW={v['median_wave']:5.1f} "
-              f"d/w={v.get('dw', float('nan')):.3f} score/w={v.get('spw', float('nan')):8.0f} NET={v.get('net', float('nan')):+.3f}")
+              f"d/w={v.get('dw', float('nan')):.3f} score/w={v.get('spw', float('nan')):8.0f} NET={v.get('net', float('nan')):+.3f}"
+              f" rescues/w={v.get('rpw', float('nan')):.3f}")
     for k, v in out["paired_diff_B_minus_A"].items():
         print(f"  B-A {k:>4}: {v['diff']:+.3f}  paired 95% [{v['ci95'][0]:+.3f}, {v['ci95'][1]:+.3f}]"
               f"   unpaired [{v['unpaired_ci95'][0]:+.3f}, {v['unpaired_ci95'][1]:+.3f}]")
@@ -170,6 +196,7 @@ def main():
     if excl:
         print("  excluded:", dict(excl))
     wall_block(a, names, by, common, tuple(a.band), a.boot, out)
+    save_block(a, names, by, out)
     if a.json:
         a.json.write_text(json.dumps(out, indent=2))
 

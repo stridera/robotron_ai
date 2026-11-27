@@ -100,6 +100,23 @@ class WallStatsTest(unittest.TestCase):
         self.assertAlmostEqual(m["wall_deaths_per_wave"], 0.5)
         self.assertEqual(ws.load_game("/nonexistent/x" + ws.SUFFIX), None)
 
+    def test_save_counters_round_trip_and_do_not_disturb_the_wall_metrics(self):
+        ws = _import("wallstats")
+        with tempfile.TemporaryDirectory() as td:
+            tr = ws.WallTracker("g")
+            tr.tick(8, 300, 250)
+            tr.death(8, 20, 250, [("Grunt", 30, 250)], 1)
+            tr.save = {"ticks": 50, "hold": 20, "protect": 5, "starts": 2, "end_grunt_close": 2}
+            path = str(Path(td) / ("g" + ws.SUFFIX))
+            tr.write(path)
+            g = ws.load_game(path)
+            self.assertEqual(g["save"]["hold"], 20)
+            self.assertEqual(g["save"]["end_grunt_close"], 2)
+            self.assertEqual((g["wall_deaths"], g["int_deaths"]), (1, 0))
+            tr2 = ws.WallTracker("h")
+            tr2.write(path + "2")
+            self.assertEqual(sum(ws.load_game(path + "2")["save"].values()), 0)
+
     def test_ab_stats_prints_the_wall_block(self):
         ab = _import("ab_stats")
         ws = _import("wallstats")
