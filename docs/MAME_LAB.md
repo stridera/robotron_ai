@@ -168,3 +168,22 @@ N=48/arm gives NET CI half-width ~0.08, wave CI half-width ~1.5-3. N=300/arm: NE
   Which ACT is "the console" for the pkg lab is therefore undecided; the legacy lab's ACT 8 calibration was fitted to a
   different tracker. Re-fit before trusting absolute levels; paired knob effects (sign, rough size) agree across all of them.
 * Planner margins sanity on pkg lab ACT 8: 21/12 (vision pin) vs 18/10 gives 13.06 vs 11.75 W, NET -0.068 [-0.12, -0.02] for 18/10.
+
+## Save-mode counters and rescues per wave (2026-11-27)
+
+* `ab_stats.py` prints `rescues/w` per arm (rescue-bonus score events per band wave; `analyze_collision_mame.load` now
+  carries `r`).
+* `ChampionBrain.save_stats` (FSM_SAVE_GRUNT bookkeeping; never read by a decision) is written per game into the
+  walllog as one `kind: "save"` record (the delta over that game) and `ab_stats.py` prints a "save mode" block per arm:
+  share of decision ticks in protect and in hold, number of entries and their mean length, how save mode ended
+  (`no_civilian`, `no_grunt`, `too_many_killables`, `brain_prog`, `hulk_near_civilian`, `grunt_close`, `cap`, `reset`),
+  hold entries and how hold ended (`to_protect` = the killable count rose again). Arms without save mode print nothing.
+* `FSM_SAVE_MAX_S` / `FSM_SAVE_EXTRA` are env knobs like the others (`--b-env FSM_SAVE_GRUNT=1 --b-env FSM_SAVE_EXTRA=99`).
+* Gondor recipe (verified 2026-11-26, results bit-identical to minastirith): `~/robotron_wall_1113/labv/bin/python` with
+  `MAMELAB_RL=~/robotron_wall_1113/rl MAMELAB_DEV=~/robotron_wall_1113/dev`, 24 workers. Its unit tests need cv2, which only
+  `~/robotron_nov26/testv` has. An `--a-from` arm rsynced between hosts has symlinks to the other host's base paths:
+  re-point `<arm>/w1/<prefix>_base_*` before running `ab_stats.py` on the other machine.
+* 2026-11-26 sanity: 20 base games (seed base 20261113, ACT 8) of the new code on both hosts were identical to each other
+  and to the Nov 13 base arm for every trial (wave, score, deaths, steps), so that 300-game base was reused for the
+  whole Nov 26-27 screen (`results/nov26/act8_s1/<arm>/w1`).
+
