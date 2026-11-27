@@ -247,6 +247,26 @@ ALWAYS_FIRE = _os.environ.get('FSM_ALWAYS_FIRE', '0') == '1'
 HULK_CLOSING = _os.environ.get('FSM_HULK_CLOSING', '0') == '1'
 SKIP_RECEDING = _os.environ.get('FSM_FIRE_SKIP_RECEDING', '0') == '1'
 CTX = None
+# Anti-enforcer-spark knobs (2026-11, A/B candidates, all default OFF). Enforcer sparks
+# are the top killer. ROM facts (docs/ENEMY_MODEL.md): sparks never re-home, fixed
+# curvature, live 20-35 frames; enforcers re-aim only every <= 31 ticks.
+#   SPARK_PERP (FSM_SPARK_PERP=1): where the projectile flee tiers (adjacent, and
+#       CLOSE_MOVE_PROJECTILE) flee from an EnforcerBullet whose tracked velocity is
+#       known (CTX['vel'], keyed by the input tuple) and which is approaching, step
+#       PERPENDICULAR to its velocity, on the side of its line the player is already
+#       on (tie: the side farther from a wall), instead of straight away.
+#   ENF_HUNT (FSM_ENF_HUNT=px standoff, 0 off): with no flee tier active and no family
+#       member inside the close-rescue radius (the idle chain), approach the nearest
+#       Enforcer down to this standoff (STAY inside it) and keep firing at it, BEFORE
+#       long-range RESCUE_SEEK. Same mechanism as the HUNT_KILLABLE branch.
+#   SPHEROID_FIRE_R (FSM_SPHEROID_FIRE_R=px, 0 off): a Sphereoid is a fire target out to
+#       this radius instead of CLOSE_FIRE_CHASE_ENEMY, at the chase tier's place in the
+#       order. Quarks keep the chase radius.
+SPARK_PERP = _os.environ.get('FSM_SPARK_PERP', '0') == '1'
+ENF_HUNT = float(_os.environ.get('FSM_ENF_HUNT', '0'))
+SPHEROID_FIRE_R = float(_os.environ.get('FSM_SPHEROID_FIRE_R', '0'))
+_SPARK_MIN_SPEED = 0.5       # px per tick; slower = velocity unknown
+_SPARK_TIE_PX = 2.0          # player this close to the spark's line: side is a tie
 _KITE_KILLABLE_TYPES = {'Grunt', 'Brain', 'Sphereoid', 'Quark', 'Enforcer', 'Tank'}
 _KITE_THREAT_TYPES = _KITE_KILLABLE_TYPES | {'Hulk', 'Prog'}
 _kite_dir = 1
@@ -760,6 +780,38 @@ def edgeDeflect(moveStick, playerLocation):
     return moveStick                             # boxed into a corner — keep original
 
 
+def _spark_perp_move(target, obj, playerLocation):
+    """SPARK_PERP: the flee heading for an approaching EnforcerBullet with a known
+    velocity (CTX['vel'][obj], screen px/tick, y down), else None (= flee straight away).
+    target = [dist, dx, dy] of the spark relative to the player in the flipped frame."""
+    if CTX is None or obj is None or obj[2] != 'EnforcerBullet':
+        return None
+    vel = CTX.get('vel', {}).get(obj)
+    if vel is None:
+        return None
+    vx, vy = vel[0], -vel[1]                        # flipped frame, Y up
+    sp = math.hypot(vx, vy)
+    if sp < _SPARK_MIN_SPEED:
+        return None
+    rx, ry = target[X_DISTANCE], target[Y_DISTANCE]
+    if rx * vx + ry * vy >= 0:                      # not approaching
+        return None
+    ux, uy = vx / sp, vy / sp
+    qx, qy = -rx, -ry                               # spark -> player
+    al = qx * ux + qy * uy
+    qpx, qpy = qx - al * ux, qy - al * uy           # player's offset from the spark's line
+    miss = math.hypot(qpx, qpy)
+    if miss >= _SPARK_TIE_PX:
+        nx, ny = qpx / miss, qpy / miss
+    else:                                           # on the line: take the side with more room
+        def room(nx_, ny_):
+            x = playerLocation[X_POS] + 40.0 * nx_
+            y = playerLocation[Y_POS] + 40.0 * ny_
+            return min(x, MAX_RIGHT - x, y, MAX_TOP - y)
+        nx, ny = (-uy, ux) if room(-uy, ux) >= room(uy, -ux) else (uy, -ux)
+    return getMoveStick([target[DISTANCE], nx * 100.0, ny * 100.0], TOWARD, playerLocation)
+
+
 def _fire_fallthrough(proj, chase, prio, enemy, obstacle):
     """HULK_CLOSING / SKIP_RECEDING: the first target the close-fire chain below
     would take, with the ruled-out hulk / receding projectile left out."""
@@ -810,6 +862,10 @@ def chooseOutputs(objectList):
     nearestEnemy = INVALID
     nearestBrain = INVALID          # spawner-priority fire (Brains only)
     nearestHulk = INVALID
+    nearestEnforcer = INVALID       # ENF_HUNT (Enforcers only, not Tanks)
+    nearestSphereoid = INVALID      # SPHEROID_FIRE_R
+    nearestProjectileObj = None     # SPARK_PERP: the input tuple of the nearest / adjacent projectile
+    adjacentProjectileObj = None
     nearestWall = INVALID
     nearestCivilian = INVALID
     nearestObstacle = INVALID
@@ -902,6 +958,7 @@ def chooseOutputs(objectList):
                     adjacent = projectileDistance
                     adjacentIsShell = _isShell
                     adjacentProjectileSkipped = _skipped
+                    adjacentProjectileObj = obj
                     if DEBUG_LEVEL >= DEBUG_HIGH:
                         print("Adjacent set to new Projectile")
                 if DEBUG_LEVEL >= DEBUG_MED:
@@ -910,6 +967,7 @@ def chooseOutputs(objectList):
             if nearestProjectile == INVALID or nearestProjectile[DISTANCE] > projectileDistance[DISTANCE]:
                 nearestProjectile = projectileDistance
                 nearestProjectileIsShell = _isShell
+                nearestProjectileObj = obj
                 if DEBUG_LEVEL >= DEBUG_HIGH:
                     print(f"NearestProjectile updated to {projectileDistance}")
             if _sr_on and not _skipped and (nearestFireProjectile == INVALID
@@ -939,6 +997,9 @@ def chooseOutputs(objectList):
                     if DEBUG_LEVEL >= DEBUG_MED:
                         print("Priority Enemy is Adjacent")
                         print(f"Priority Enemy {obj} dist {priorityEnemyDistance}")
+            if objType == 'Enforcer' and (nearestEnforcer == INVALID
+                                          or nearestEnforcer[DISTANCE] > priorityEnemyDistance[DISTANCE]):
+                nearestEnforcer = priorityEnemyDistance
             if nearestPriorityEnemy == INVALID or nearestPriorityEnemy[DISTANCE] > priorityEnemyDistance[DISTANCE]:
                 nearestPriorityEnemy = priorityEnemyDistance
                 if DEBUG_LEVEL >= DEBUG_HIGH:
@@ -986,6 +1047,9 @@ def chooseOutputs(objectList):
                     if DEBUG_LEVEL >= DEBUG_MED:
                         print("Chase Enemy is Adjacent")
                         print(f"Chase Enemy {obj} dist {chaseEnemyDistance}")
+            if objType == 'Sphereoid' and (nearestSphereoid == INVALID
+                                           or nearestSphereoid[DISTANCE] > chaseEnemyDistance[DISTANCE]):
+                nearestSphereoid = chaseEnemyDistance
             if nearestChaseEnemy == INVALID or nearestChaseEnemy[DISTANCE] > chaseEnemyDistance[DISTANCE]:
                 nearestChaseEnemy = chaseEnemyDistance
                 if DEBUG_LEVEL >= DEBUG_MED:
@@ -1124,6 +1188,10 @@ def chooseOutputs(objectList):
                 moveStick = STAY
             else:
                 moveStick = getMoveStick(adjacent, AWAY, playerLocation)
+                if SPARK_PERP:
+                    _pm = _spark_perp_move(adjacent, adjacentProjectileObj, playerLocation)
+                    if _pm is not None:
+                        moveStick = _pm
             if DEBUG_LEVEL >= DEBUG_MED:
                 print(f"Adjacent Projectile {adjacent} and player {playerLocation}")
         elif adjacentType == PRIORITY_ENEMY_TYPE:
@@ -1235,6 +1303,10 @@ def chooseOutputs(objectList):
                 print(f"Projectile is CLOSE_MOVE {nearestProjectile}")
             if moveStick == INVALID:
                 moveStick = getMoveStick(nearestProjectile, AWAY, playerLocation)
+                if SPARK_PERP:
+                    _pm = _spark_perp_move(nearestProjectile, nearestProjectileObj, playerLocation)
+                    if _pm is not None:
+                        moveStick = _pm
                 if DEBUG_LEVEL >= DEBUG_LOW:
                     print(f"nearest Projectile is CLOSE_MOVE fire {fireStick} move {moveStick} player {playerLocation}")
         if nearestProjectile[DISTANCE] <= CLOSE_FIRE_PROJECTILE:
@@ -1274,6 +1346,9 @@ def chooseOutputs(objectList):
                 if DEBUG_LEVEL >= DEBUG_LOW:
                     print(
                         f"nearest Chase Enemy is CLOSE_FIRE fire {fireStick} move {moveStick} player {playerLocation}")
+    if SPHEROID_FIRE_R > 0 and fireStick == INVALID and nearestSphereoid != INVALID \
+            and nearestSphereoid[DISTANCE] <= SPHEROID_FIRE_R:
+        fireStick = getFireStick(nearestSphereoid)      # same tier slot as the chase fire, longer reach
 
     if nearestPriorityEnemy != INVALID:
         if nearestPriorityEnemy[DISTANCE] <= CLOSE_MOVE_PRIORITY_ENEMY:
@@ -1425,6 +1500,17 @@ def chooseOutputs(objectList):
             moveStick = kiteMove(playerLocation, kiteThreats)
             if DEBUG_LEVEL >= DEBUG_LOW:
                 print(f"kite move {moveStick} dir {_kite_dir}")
+        elif ENF_HUNT > 0 and nearestEnforcer != INVALID:
+            # ENF_HUNT: close on the nearest Enforcer (the spark launcher) before any
+            # long-range rescue; stand off at ENF_HUNT and fire at it on the way in.
+            if nearestEnforcer[DISTANCE] > ENF_HUNT:
+                moveStick = getMoveStick(nearestEnforcer, TOWARD, playerLocation)
+            else:
+                moveStick = STAY
+            if fireStick == STAY:
+                fireStick = getFireStick(nearestEnforcer)
+            if DEBUG_LEVEL >= DEBUG_LOW:
+                print(f"enforcer hunt {nearestEnforcer} move {moveStick} fire {fireStick}")
         elif RESCUE_SEEK and nearestCivilian != INVALID:
             if DEBUG_LEVEL >= DEBUG_LOW:
                 print(f"rescue-seek toward civilian {nearestCivilian}")

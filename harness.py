@@ -585,6 +585,7 @@ class TickDurations:
         if s == self.scale:
             return False
         self.scale, b = s, self.base
+        self.brain.save_tick_scale = s          # FSM_SAVE_GRUNT cap counts game time
         d = scaled_durations(s, b['lag'], b['lead'], b['hold'], b['phold'], b['ttl'])
         self.brain.lag_ticks = d['lag_ticks']
         if not self.lead_auto:

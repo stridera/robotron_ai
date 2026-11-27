@@ -42,6 +42,10 @@ def _all_off():
     cp.set_margins(18, 10)
     cp.set_tick_scale(1.0)
     cp.set_wall_knobs(h=0, leave=0, proj_w=0.0, least_bad=False)
+    brain_mod.FIRE_FALLBACK_AIM = 0
+    fsm.SPARK_PERP = False
+    fsm.ENF_HUNT = 0.0
+    fsm.SPHEROID_FIRE_R = 0.0
 
 
 def _golden_frames(n=120, seed=11):
@@ -104,14 +108,19 @@ class OffIsIdenticalTest(unittest.TestCase):
         self.assertEqual(brain_mod.FIRE_FALLBACK_REACH, 0.0)
         self.assertEqual(brain_mod.SAVE_GRUNT, 0)
         self.assertEqual((cp.WALL_H, cp.WALL_LEAVE, cp.WALL_PROJ_W, cp.WALL_LEAST_BAD), (0, 0, 0.0, False))
+        self.assertEqual((brain_mod.FIRE_FALLBACK_AIM, fsm.SPARK_PERP, fsm.ENF_HUNT, fsm.SPHEROID_FIRE_R),
+                         (0, False, 0.0, 0.0))
 
     def test_registered_and_listed(self):
         text = knobs.describe({}, vision=True)
         for k in ("FSM_HULK_CLOSING", "FSM_FIRE_FALLBACK_REACH", "FSM_FIRE_SKIP_RECEDING",
                   "VSEARCH_CLEAR_EXTENTS", "FSM_SAVE_GRUNT",
-                  "VSEARCH_WALL_H", "FSM_WALL_LEAVE", "VSEARCH_WALL_PROJ_W", "VSEARCH_WALL_LEAST_BAD"):
+                  "VSEARCH_WALL_H", "FSM_WALL_LEAVE", "VSEARCH_WALL_PROJ_W", "VSEARCH_WALL_LEAST_BAD",
+                  "FSM_FIRE_FALLBACK_AIM", "FSM_SPARK_PERP", "FSM_ENF_HUNT", "FSM_SPHEROID_FIRE_R"):
             self.assertIn(k, knobs.REGISTRY)
             self.assertEqual(knobs.REGISTRY[k][0], "0")
+        self.assertEqual(knobs.REGISTRY["FSM_SAVE_MAX_S"][0], "12")
+        self.assertEqual(brain_mod.SAVE_MAX_S, 12.0)
             self.assertIn(k, text)
 
 
@@ -399,11 +408,14 @@ class SaveGruntTest(Base):
     def setUp(self):
         super().setUp()
         brain_mod.SAVE_GRUNT = 1
-        self.t = [1000.0]
-        self.b.clock = lambda: self.t[0]
+        self.saved_max = brain_mod.SAVE_MAX_S
+
+    def tearDown(self):
+        brain_mod.SAVE_MAX_S = self.saved_max
+        super().tearDown()
 
     def tick(self, sprites, dt=0.07):
-        self.t[0] += dt
+        """dt is ignored: the cap counts ticks (game time), never wall time."""
         return self.b._champion_action([P] + list(sprites))
 
     def test_off_the_bot_shoots_the_last_grunt(self):
@@ -449,20 +461,50 @@ class SaveGruntTest(Base):
         fr = self.tick([self.MOMMY, self.FAR_GRUNT, (500.0, 450.0, "Hulk", 0.0, 0.0)])[1]   # far from her
         self.assertEqual(fr, 0)
 
-    def test_times_out_after_12_seconds_and_stays_out_until_reset(self):
-        fires = [self.tick([self.MOMMY, self.FAR_GRUNT], dt=0.4)[1] for _ in range(40)]
-        self.assertEqual(fires[0], 0)
-        self.assertEqual(fires[29], 0)                    # 29 x 0.4 s = 11.6 s
-        self.assertGreaterEqual(fires[32], 1)             # past 12 s: killing resumes
+    def _holds_before_cap(self, n=400):
+        fires = [self.tick([self.MOMMY, self.FAR_GRUNT])[1] for _ in range(n)]
+        return fires.index(next(f for f in fires if f >= 1)), fires
+
+    def test_times_out_after_12_game_seconds_of_ticks_and_stays_out_until_reset(self):
+        # 12 s at the 57.1 ms reference tick = 210.2 ticks; the first save tick counts 0
+        first_shot, fires = self._holds_before_cap()
+        self.assertTrue(209 <= first_shot <= 213, first_shot)
         self.assertTrue(self.b.save_locked)
         self.assertGreaterEqual(fires[-1], 1)
         self.b.reset()                                    # next wave
         self.assertEqual(self.tick([self.MOMMY, self.FAR_GRUNT])[1], 0)
 
-    def test_long_gap_between_ticks_does_not_eat_the_budget(self):
+    def test_the_cap_is_game_time_not_wall_time(self):
+        import time as _t
+        real = _t.monotonic
+        _t.monotonic = lambda: 1e6 + 1000.0 * len(self.b.save_stats)   # a wall clock running wild
+        try:
+            first_shot, _ = self._holds_before_cap()
+        finally:
+            _t.monotonic = real
+        self.assertTrue(209 <= first_shot <= 213, first_shot)
+
+    def test_cap_scales_with_the_tick_and_is_a_knob(self):
+        self.b.save_tick_scale = 0.5                      # ticks twice as long (114 ms): half as many fit in 12 s
+        first_shot, _ = self._holds_before_cap()
+        self.assertTrue(103 <= first_shot <= 107, first_shot)
+        self.b.reset()
+        self.b.save_tick_scale = 1.0
+        brain_mod.SAVE_MAX_S = 6.0
+        first_shot, _ = self._holds_before_cap()
+        self.assertTrue(103 <= first_shot <= 107, first_shot)
+
+    def test_stats_count_modes_and_why_it_ended(self):
+        for _ in range(3):
+            self.tick([self.MOMMY, self.FAR_GRUNT])
+        self.tick([self.MOMMY, (335.0, 250.0, "Grunt", 0.0, 0.0)])        # grunt on top of the player
+        st = self.b.save_stats
+        self.assertEqual((st["starts"], st["hold"], st["end_grunt_close"]), (1, 3, 1))
+        self.tick([self.FAR_GRUNT])
         self.tick([self.MOMMY, self.FAR_GRUNT])
-        self.tick([self.MOMMY, self.FAR_GRUNT], dt=60.0)  # paused game
-        self.assertFalse(self.b.save_locked)
+        self.tick([self.FAR_GRUNT])
+        self.assertEqual(st["end_no_civilian"], 1)
+        self.assertEqual(st["ticks"], 7)
 
     def test_protect_stage_spares_the_farthest_grunt_but_shoots_the_rest(self):
         near, far = (420.0, 250.0, "Grunt", 0.0, 0.0), (300.0, 40.0, "Grunt", 0.0, 0.0)
@@ -652,6 +694,228 @@ class WallKnobsTest(unittest.TestCase):
         a = cp.clearance_search(sc, 1, 1)
         cp.set_wall_knobs(least_bad=True)
         self.assertEqual(cp.clearance_search(sc, 1, 1), a)
+
+
+class FallbackAimTest(Base):
+    """FSM_FIRE_FALLBACK_AIM: only the last step (fire along the move direction) changes."""
+    MOMMY = (350.0, 300.0, "Mommy", 0.0, 0.0)          # SE of the player: the move heads there
+    SW_GRUNT = (150.0, 480.0, "Grunt", 0.0, 0.0)       # 275 px, SW by the 8-way bins, beyond every FSM fire radius
+
+    def aim(self, sprites, mode, reach=0.0):
+        brain_mod.FIRE_FALLBACK_AIM = mode
+        return self.act(sprites, reach=reach)
+
+    def test_off_still_fires_along_the_move_direction(self):
+        self.assertEqual(self.aim([self.MOMMY, self.SW_GRUNT], 0), (4, 4))
+
+    def test_mode_1_aims_at_the_nearest_target_any_range(self):
+        self.assertEqual(self.aim([self.MOMMY, self.SW_GRUNT], 1), (4, 6))
+        far = (300.0, 20.0, "Grunt", 0.0, 0.0)                        # 230 px due north
+        self.assertEqual(self.aim([self.MOMMY, far], 1)[1], 1)
+
+    def test_mode_1_takes_the_nearest_even_when_badly_aligned(self):
+        near_off = (500.0, 360.0, "Grunt", 0.0, 0.0)                  # 228 px, ~29 deg below east (SE bin, 16 deg off it)
+        far_on = (560.0, 250.0, "Grunt", 0.0, 0.0)                    # due east, 260 px
+        self.assertEqual(self.aim([self.MOMMY, near_off, far_on], 1)[1], 4)
+        self.assertEqual(self.aim([self.MOMMY, near_off, far_on], 2)[1], 3)
+
+    def test_mode_2_prefers_the_best_aligned_within_400_px_else_the_nearest(self):
+        near_off = (500.0, 360.0, "Grunt", 0.0, 0.0)
+        on_axis = (600.0, 250.0, "Grunt", 0.0, 0.0)                   # due east, 300 px
+        self.assertEqual(self.aim([self.MOMMY, near_off, on_axis], 2)[1], 3)
+        on_axis_far = (780.0, 250.0, "Grunt", 0.0, 0.0)       # 480 px: outside the 400 px window
+        self.assertEqual(self.aim([self.MOMMY, near_off, on_axis_far], 2)[1], 4)
+        self.assertEqual(self.aim([self.MOMMY, on_axis_far], 2)[1], 3)   # nothing within 400: the nearest
+
+    def test_mode_2_tie_in_alignment_goes_to_the_nearer(self):
+        a = (530.0, 250.0, "Grunt", 0.0, 0.0)                         # due east, 230 px
+        b = (300.0, 10.0, "Grunt", 0.0, 0.0)                          # due north, 240 px
+        self.assertEqual(self.aim([self.MOMMY, b, a], 2)[1], 3)
+
+    def test_lead_correction_applies(self):
+        mover = (540.0, 370.0, "Grunt", 0.0, -15.0)                   # walking north: crosses the east line in time
+        self.assertEqual(self.aim([self.MOMMY, mover], 1)[1], 3)
+        still = (540.0, 370.0, "Grunt", 0.0, 0.0)
+        self.assertEqual(self.aim([self.MOMMY, still], 1)[1], 4)
+
+    def test_never_family_hulk_electrode_or_nothing_on_screen_keeps_the_old_fire(self):
+        for name in ("Hulk", "Electrode", "Daddy"):
+            thing = (150.0, 480.0, name, 0.0, 0.0)
+            self.assertEqual(self.aim([self.MOMMY, thing], 1)[1], 4, name)
+            self.assertEqual(self.aim([self.MOMMY, thing], 2)[1], 4, name)
+        self.assertEqual(self.aim([self.MOMMY], 2)[1], 4)
+
+    def test_a_target_the_fsm_would_shoot_is_untouched(self):
+        grunt = (300.0, 150.0, "Grunt", 0.0, 0.0)                     # 100 px north: the FSM fires at it
+        self.assertEqual(self.aim([self.MOMMY, grunt], 0)[1], self.aim([self.MOMMY, grunt], 1)[1])
+
+    def test_the_lined_up_fallback_still_comes_first(self):
+        lined = (540.0, 250.0, "Grunt", 0.0, 0.0)                     # due east, 240 px
+        self.assertEqual(self.aim([self.MOMMY, lined, self.SW_GRUNT], 1, reach=250.0)[1], 3)
+        self.assertEqual(self.aim([self.MOMMY, self.SW_GRUNT], 1, reach=250.0)[1], 6)
+
+    def test_save_grunt_hold_and_protected_grunts_bypass_it(self):
+        brain_mod.SAVE_GRUNT = 1
+        brain_mod.FIRE_FALLBACK_AIM = 1
+        self.b.reset()
+        mommy = (150.0, 350.0, "Mommy", 0.0, 0.0)
+        far = (550.0, 100.0, "Grunt", 0.0, 0.0)
+        self.assertEqual(self.b._champion_action([P, mommy, far])[1], 0)       # hold: fire released
+        # two grunts: the farther is protected (never aimed at), the nearer is the only candidate
+        self.b.reset()
+        g_near = (150.0, 480.0, "Grunt", 0.0, 0.0)
+        g_far = (600.0, 40.0, "Grunt", 0.0, 0.0)
+        mv, fr = self.b._champion_action([P, mommy, g_near, g_far])
+        self.assertEqual(fr, 6)
+
+    def test_fire_alt_still_alternates_on_a_repeat(self):
+        cp.set_fire_alt(True, 400.0)
+        brain_mod.FIRE_FALLBACK_AIM = 1
+        sc = [P, self.MOMMY, self.SW_GRUNT, (680.0, 250.0, "Grunt", 0.0, 0.0)]
+        self.b.reset()
+        first = self.b._champion_action(sc)[1]
+        second = self.b._champion_action(sc)[1]
+        self.assertEqual(first, 6)
+        self.assertNotEqual(second, first)                             # FIRE_ALT swaps to the other target
+
+
+def _fsm_run(objs, ctx=None, **attrs):
+    """One FSM decision with module attributes set for the call (and restored)."""
+    P_ = (300.0, 250.0, "Player")
+    old = {k: getattr(fsm, k) for k in attrs}
+    for k, v in attrs.items():
+        setattr(fsm, k, v)
+    fsm.CTX = ctx
+    try:
+        return fsm.chooseOutputs([P_] + list(objs))
+    finally:
+        for k, v in old.items():
+            setattr(fsm, k, v)
+        fsm.CTX = None
+
+
+class SparkPerpTest(Base):
+    def run_fsm(self, spark, vel, on=True, player=None, **extra):
+        ctx = {'vel': {spark: vel}} if vel is not None else {'vel': {}}
+        objs = [spark] + list(extra.get("objs", ()))
+        if player is not None:
+            fsm_player = player
+            old = fsm.chooseOutputs
+            fsm.SPARK_PERP, fsm.CTX = on, ctx
+            try:
+                return old([fsm_player] + objs)
+            finally:
+                fsm.SPARK_PERP, fsm.CTX = False, None
+        return _fsm_run(objs, ctx, SPARK_PERP=on)
+
+    SPARK = (330.0, 262.0, "EnforcerBullet")                  # east of the player, 12 px below its row
+
+    def test_off_flees_straight_away(self):
+        self.assertEqual(self.run_fsm(self.SPARK, (-9.0, 0.0), on=False)[0], 7)
+
+    def test_adjacent_spark_flees_perpendicular_on_the_players_side_of_its_line(self):
+        self.assertEqual(self.run_fsm(self.SPARK, (-9.0, 0.0))[0], 1)       # player above the line: north
+        above = (330.0, 238.0, "EnforcerBullet")
+        self.assertEqual(self.run_fsm(above, (-9.0, 0.0))[0], 5)            # player below it: south
+        diag = (330.0, 280.0, "EnforcerBullet")                             # heading NW along a diagonal-ish line
+        d = self.run_fsm(diag, (-6.0, -6.0))[0]
+        self.assertIn(d, (2, 6))                                            # perpendicular to a NW path = NE / SW
+
+    def test_the_close_move_tier_uses_it_too(self):
+        spark = (354.0, 262.0, "EnforcerBullet")                            # 55 px: past ADJACENT, inside CLOSE_MOVE
+        self.assertEqual(self.run_fsm(spark, (-9.0, 0.0), on=False)[0], 7)
+        self.assertEqual(self.run_fsm(spark, (-9.0, 0.0))[0], 1)
+
+    def test_receding_unknown_or_zero_velocity_keeps_flee_away(self):
+        for vel in ((9.0, 0.0), (0.0, 0.0), (0.2, 0.1), None):
+            self.assertEqual(self.run_fsm(self.SPARK, vel)[0], 7, vel)
+
+    def test_only_enforcer_sparks(self):
+        shell = (330.0, 262.0, "TankShell")
+        self.assertEqual(_fsm_run([shell], {'vel': {shell: (-9.0, 0.0)}}, SPARK_PERP=True)[0], 7)
+
+    def test_on_the_line_picks_the_side_with_more_room(self):
+        spark = (330.0, 60.0, "EnforcerBullet")
+        out = self.run_fsm(spark, (-9.0, 0.0), player=(300.0, 60.0, "Player"))
+        self.assertEqual(out[0], 5)                                         # near the top wall: go down
+        spark = (330.0, 440.0, "EnforcerBullet")
+        out = self.run_fsm(spark, (-9.0, 0.0), player=(300.0, 440.0, "Player"))
+        self.assertEqual(out[0], 1)
+
+    def test_fire_is_unchanged(self):
+        self.assertEqual(self.run_fsm(self.SPARK, (-9.0, 0.0))[1], self.run_fsm(self.SPARK, (-9.0, 0.0), on=False)[1])
+
+    def test_brain_hands_the_fsm_the_spark_velocity(self):
+        fsm.SPARK_PERP = True
+        self.b.reset()
+        self.b._champion_action([P, (330.0, 262.0, "EnforcerBullet", -9.0, 0.0), (330.0, 262.0, "Grunt", 1.0, 1.0)])
+        self.assertEqual(fsm.CTX['vel'], {(330.0, 262.0, "EnforcerBullet"): (-9.0, 0.0)})
+        fsm.SPARK_PERP = False
+        self.b._champion_action([P, (330.0, 262.0, "EnforcerBullet", -9.0, 0.0)])
+        self.assertIsNone(fsm.CTX)                                          # nothing needs the context any more
+
+
+class EnfHuntTest(Base):
+    ENF = (500.0, 250.0, "Enforcer")                          # 200 px east
+    MOMMY_FAR = (100.0, 250.0, "Mommy")                       # 200 px west: beyond the close-rescue radius
+
+    def test_off_rescue_seek_walks_to_the_far_civilian(self):
+        self.assertEqual(_fsm_run([self.ENF, self.MOMMY_FAR])[0], 7)
+
+    def test_on_approaches_the_enforcer_before_the_long_range_rescue_and_fires(self):
+        self.assertEqual(_fsm_run([self.ENF, self.MOMMY_FAR], ENF_HUNT=90.0), [3, 3])
+
+    def test_stops_at_the_standoff(self):
+        enf = (380.0, 250.0, "Enforcer")                      # 80 px
+        self.assertEqual(_fsm_run([enf, self.MOMMY_FAR], ENF_HUNT=90.0)[0], 0)
+        self.assertEqual(_fsm_run([enf, self.MOMMY_FAR], ENF_HUNT=60.0)[0], 3)
+        enf140 = (420.0, 250.0, "Enforcer")                   # 120 px: inside 140, outside 90
+        self.assertEqual(_fsm_run([enf140, self.MOMMY_FAR], ENF_HUNT=140.0)[0], 0)
+        self.assertEqual(_fsm_run([enf140, self.MOMMY_FAR], ENF_HUNT=90.0)[0], 3)
+
+    def test_a_close_family_member_or_a_flee_tier_wins(self):
+        mommy_close = (230.0, 250.0, "Mommy")                  # 70 px: inside the close-rescue radius
+        self.assertEqual(_fsm_run([self.ENF, mommy_close], ENF_HUNT=90.0)[0], 7)
+        close_enf = (330.0, 250.0, "Enforcer")                 # 30 px: flee
+        self.assertEqual(_fsm_run([close_enf, self.MOMMY_FAR], ENF_HUNT=90.0)[0], 7)
+        spark = (340.0, 250.0, "EnforcerBullet")
+        self.assertEqual(_fsm_run([self.ENF, spark], ENF_HUNT=90.0)[0], 7)
+
+    def test_only_enforcers_not_tanks_and_the_nearest_one(self):
+        tank = (500.0, 250.0, "Tank")
+        self.assertEqual(_fsm_run([tank, self.MOMMY_FAR], ENF_HUNT=90.0)[0], 7)
+        far_enf = (300.0, 450.0, "Enforcer")                   # 200 px south; the east one is nearer
+        near_enf = (300.0, 400.0, "Enforcer")                  # 150 px south
+        self.assertEqual(_fsm_run([far_enf, near_enf, self.MOMMY_FAR], ENF_HUNT=90.0)[0], 5)
+
+
+class SpheroidFireTest(Base):
+    def test_off_no_shot_beyond_the_chase_radius(self):
+        s = (550.0, 250.0, "Sphereoid")                        # 250 px
+        self.assertEqual(_fsm_run([s])[1], 0)
+
+    def test_on_fires_out_to_the_radius_and_no_further(self):
+        s = (550.0, 250.0, "Sphereoid")
+        self.assertEqual(_fsm_run([s], SPHEROID_FIRE_R=300.0)[1], 3)
+        far = (700.0, 250.0, "Sphereoid")                      # 400 px
+        self.assertEqual(_fsm_run([far], SPHEROID_FIRE_R=300.0)[1], 0)
+        self.assertEqual(_fsm_run([far], SPHEROID_FIRE_R=450.0)[1], 3)
+
+    def test_quarks_unchanged(self):
+        q = (550.0, 250.0, "Quark")
+        self.assertEqual(_fsm_run([q], SPHEROID_FIRE_R=450.0)[1], 0)
+
+    def test_it_keeps_the_tier_order(self):
+        s = (550.0, 250.0, "Sphereoid")
+        enf = (300.0, 150.0, "Enforcer")                       # 100 px north, priority tier is after the chase tier
+        self.assertEqual(_fsm_run([s, enf])[1], 1)
+        self.assertEqual(_fsm_run([s, enf], SPHEROID_FIRE_R=300.0)[1], 3)
+        close_proj = (300.0, 200.0, "EnforcerBullet")          # projectile tier is above: still first
+        self.assertEqual(_fsm_run([s, close_proj], SPHEROID_FIRE_R=300.0)[1], 1)
+
+    def test_within_the_chase_radius_nothing_changes(self):
+        s = (380.0, 250.0, "Sphereoid")
+        self.assertEqual(_fsm_run([s]), _fsm_run([s], SPHEROID_FIRE_R=300.0))
 
 
 if __name__ == "__main__":

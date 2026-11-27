@@ -98,6 +98,19 @@ REGISTRY = OrderedDict([
                              "release the fire stick and rescue (protects the last N grunts from fire when "
                              "<= N+3 killables remain). Ends on: no civilian, Brain/Prog present, grunt within "
                              "45 px, hulk within 80 px of the civilian, or 12 s used. Try 1")),
+    ("FSM_SAVE_MAX_S", ("12", "seconds of game time (ticks x 57.1 ms) FSM_SAVE_GRUNT may hold per wave before "
+                              "it locks out; was wall time before 2026-11-26")),
+    ("FSM_FIRE_FALLBACK_AIM", ("0", "0/1/2, 0 = off. Replaces only the LAST fire fallback (firing along the move "
+                                    "direction when nothing is lined up): 1 = fire toward the nearest enemy/"
+                                    "projectile at any range, 2 = toward the best-aligned one within 400 px "
+                                    "(else the nearest). Nothing on screen = old behaviour")),
+    ("FSM_SPARK_PERP", ("0", "1 = flee an approaching enforcer spark (velocity known) sideways, perpendicular "
+                             "to its path on the side the player is already on, instead of straight away")),
+    ("FSM_ENF_HUNT", ("0", "px standoff, 0 = off. When nothing forces a dodge and no family member is close, "
+                           "walk toward the nearest Enforcer (firing at it) and stop at this distance, "
+                           "before long-range rescue. Try 90, 140")),
+    ("FSM_SPHEROID_FIRE_R", ("0", "px, 0 = off. Fire at Sphereoids out to this distance instead of the "
+                                  "chase-enemy radius (~130 px); Quarks unchanged. Try 300, 450")),
 ])
 
 # Knobs the brain overrides on the vision path unless the operator pins them.
