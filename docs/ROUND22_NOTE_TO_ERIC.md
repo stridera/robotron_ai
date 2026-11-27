@@ -59,9 +59,12 @@ nothing changes unless you ask for it.
 
 While I was at it I tested four more ideas: stepping sideways out of an
 enforcer's shot instead of backing away, walking up to the enforcer to kill
-the shooter, shooting spheroids from much further away, and spending the
-last grunt of a wave on purpose to buy time for the civilians. All lost in
-the lab, most of them clearly. None is in the next test. The numbers are in
+the shooter, shooting spheroids from much further away, and sparing the
+last grunt of a wave on purpose to buy time for the civilians. The first
+three lost in the lab, most of them clearly. The grunt idea did not get a
+fair test: the bot held its fire for only a fraction of a second at a time,
+so it collected no more civilians than before. It needs a rebuild before it
+is worth your time. None of these is in the next test. The numbers are in
 `WHAT_WE_TRIED.md`.
 
 ## The next test
