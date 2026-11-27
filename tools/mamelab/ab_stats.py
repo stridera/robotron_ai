@@ -3,6 +3,11 @@
 
   python3 tools/mamelab/ab_stats.py ~/Code/robotron_data/mamelab/results/<prefix> [--band 5 25] [--boot 10000]
 
+If the games carry `.jsonl.walllog` files (mame_lab_pkg.py's wall-death instrument,
+see wallstats.py) a "wall" block follows: wall exposure share, wall-death share, deaths per
+1,000 ticks wall vs interior, wall / interior deaths per wave (band waves), each arm with
+the paired B-A difference and bootstrap CI, then median dwell and nearest-threat guesses.
+
 Reports per arm: games, mean/median max wave, deaths/wave (d/w), score/wave,
 NET = score/25000 - d/w (wave-weighted over the band, same as the project's
 analyze_collision_mame / native_stats), then the PAIRED difference B - A with a
@@ -11,11 +16,13 @@ arms), plus the unpaired CI for comparison. Only trials valid in both arms
 count. Stdlib only.
 """
 import argparse, json, random, statistics, sys
+from collections import Counter
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))             # tools/analyze_collision_mame.py
 from analyze_collision_mame import load   # noqa: E402
+import wallstats                          # noqa: E402
 
 
 def agg(games):
@@ -33,6 +40,64 @@ def waves(games):
 
 def pct(v, q):
     return v[min(len(v) - 1, max(0, int(q * len(v))))]
+
+
+def wall_block(a, names, by, common, band, boot, out):
+    """Wall-death metrics (wallstats.py) per arm + paired B-A bootstrap. Prints and
+    fills out["wall"]; silent when no game has a walllog (older result dirs)."""
+    wl = []
+    for i, nm in enumerate(names):
+        d = {}
+        for t, g in by[i].items():
+            port = int(g["game"].rsplit("-", 2)[1])
+            w = wallstats.load_game(a.directory / f"{man_prefix(a)}_{nm}_{port}.jsonl{wallstats.SUFFIX}", band)
+            if w is not None:
+                d[t] = (w, g["n"])
+        wl.append(d)
+    trials = sorted(wl[0].keys() & wl[1].keys() & set(common))
+    if not trials:
+        return
+    A = [wl[0][t] for t in trials]
+    B = [wl[1][t] for t in trials]
+    keys = wallstats.METRIC_NAMES
+    pa, pb = wallstats.wall_metrics(A), wallstats.wall_metrics(B)
+    rng = random.Random(1113)
+    bs = {k: [] for k in keys}
+    for _ in range(boot):
+        idx = [rng.randrange(len(trials)) for _ in trials]
+        ma = wallstats.wall_metrics([A[j] for j in idx])
+        mb = wallstats.wall_metrics([B[j] for j in idx])
+        for k in keys:
+            if ma[k] == ma[k] and mb[k] == mb[k]:
+                bs[k].append(mb[k] - ma[k])
+    res = dict(trials=len(trials), arms={names[0]: pa, names[1]: pb}, diff={})
+    for k in keys:
+        s_ = sorted(bs[k])
+        res["diff"][k] = dict(diff=pb[k] - pa[k], ci95=[pct(s_, .025), pct(s_, .975)] if s_ else None)
+    for nm, W in zip(names, (A, B)):
+        dw = sorted(x for g, _ in W for x in g["dwells"])
+        kw, ki = Counter(), Counter()
+        for g, _ in W:
+            kw.update(g["killers_wall"]); ki.update(g["killers_int"])
+        res.setdefault("detail", {})[nm] = dict(
+            wall_deaths=len(dw), median_dwell=statistics.median(dw) if dw else None,
+            corner_deaths=sum(g["corner_deaths"] for g, _ in W),
+            killers_wall=kw.most_common(6), killers_interior=ki.most_common(6))
+    out["wall"] = res
+    f = lambda k, v: (f"{100 * v:6.2f}%" if k in ("wall_exposure", "wall_death_share") else f"{v:7.3f}")  # noqa: E731
+    print(f"  wall (<= {wallstats.WALL_R:.0f} px, band W{band[0]}-{band[1]}, {len(trials)} paired trials):")
+    for k in keys:
+        d = res["diff"][k]
+        ci = f"[{d['ci95'][0]:+.3f}, {d['ci95'][1]:+.3f}]" if d["ci95"] else "[n/a]"
+        print(f"    {k:>20}: {names[0]}={f(k, pa[k])} {names[1]}={f(k, pb[k])}  B-A {d['diff']:+.4f} paired 95% {ci}")
+    for nm in names:
+        d = res["detail"][nm]
+        print(f"    {nm}: {d['wall_deaths']} wall deaths ({d['corner_deaths']} corner), median dwell {d['median_dwell']} ticks;"
+              f" nearest threat at wall {d['killers_wall']}; interior {d['killers_interior']}")
+
+
+def man_prefix(a):
+    return json.loads((a.directory / "manifest.json").read_text())["prefix"]
 
 
 def main():
@@ -104,6 +169,7 @@ def main():
           f"A-B wave correlation {p['corr']}")
     if excl:
         print("  excluded:", dict(excl))
+    wall_block(a, names, by, common, tuple(a.band), a.boot, out)
     if a.json:
         a.json.write_text(json.dumps(out, indent=2))
 

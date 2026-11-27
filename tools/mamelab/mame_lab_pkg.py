@@ -23,6 +23,7 @@ from collections import deque
 os.environ.setdefault("MAME_RL_RESEED", "1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import labpaths                                                       # noqa: E402
+import wallstats                                                      # noqa: E402
 # External dependencies (see docs/MAME_LAB.md): the MAME gym in robotron-rl, and
 # mame_score.py from the dev tree (~/Code/robotron, no git remote; NOT vendored).
 for p in (labpaths.RL / "mame_gym", labpaths.RL, labpaths.DEV):
@@ -110,11 +111,15 @@ def play_game(env, brain, arm, game_id, out_path, stepcap, rng, cap_wave):
                          'deaths': wave_deaths, 'rescues': wave_rescues,
                          'score': score_now - wave_score0, 'src': 'mame_lab_pkg'})
 
+    wall = wallstats.WallTracker(game_id)            # wall-death instrument (docs/MAME_LAB.md)
     while steps < stepcap:
         packet = env._last_packet
         h = parse_header(packet)
-        hist.append(detections(packet_entities(packet), rng))
+        ents = packet_entities(packet)
+        hist.append(detections(ents, rng))
         px, py = _gxgy_to_pixel(h["player_x"], h["player_y"])
+        if h["game_state"] == 0:
+            wall.tick(prev_wave, px, py)
         if PDROP > 0 and rng.random() < PDROP:
             brain.blind_tick(hist[0])                 # production: keep tracks ageing
             action = (0, 0)
@@ -144,6 +149,8 @@ def play_game(env, brain, arm, game_id, out_path, stepcap, rng, cap_wave):
         if gs == 0x1B and prev_gs != 0x1B:
             deaths += 1
             wave_deaths += 1
+            wall.death(prev_wave, px, py,
+                       [(n, *_gxgy_to_pixel(gx, gy)) for _a, n, gx, gy in ents], steps)
             brain.reset()                             # harness resets on death
             hist.clear()
             last_mv = 0
@@ -154,6 +161,7 @@ def play_game(env, brain, arm, game_id, out_path, stepcap, rng, cap_wave):
             prev_wave = wave
             wave_deaths, wave_score0, wave_rescues = 0, score, 0
             max_wave = max(max_wave, wave)
+            wall.reset_run()
             brain.reset()                             # harness resets on wave change
             hist.clear()
             last_mv = 0
@@ -162,6 +170,7 @@ def play_game(env, brain, arm, game_id, out_path, stepcap, rng, cap_wave):
         if term or trunc:
             break
     log_wave(prev_wave, sm.value)
+    wall.write(out_path + wallstats.SUFFIX)
     with open(out_path, "a") as f:
         for r in rows:
             f.write(json.dumps(r) + "\n")

@@ -61,6 +61,83 @@ class AbStatsTest(unittest.TestCase):
             self.assertTrue(callable(ana.load))
 
 
+class WallStatsTest(unittest.TestCase):
+    def test_distance_side_corner_and_threats(self):
+        ws = _import("wallstats")
+        self.assertEqual(ws.wall_distance(30, 250), 30)
+        self.assertEqual(ws.wall_distance(600, 480), 12)
+        self.assertEqual((ws.wall_side(30, 250), ws.wall_side(640, 250), ws.wall_side(300, 20), ws.wall_side(300, 470)),
+                         ("L", "R", "T", "B"))
+        self.assertTrue(ws.is_corner(30, 30))
+        self.assertFalse(ws.is_corner(30, 250))
+        near = ws.nearest_threats(100, 100, [("Mommy", 101, 100), ("Grunt", 160, 100), ("Hulk", 130, 100),
+                                             ("Electrode", 400, 400), ("Spark", 100, 300)])
+        self.assertEqual(near, [["Hulk", 30.0], ["Grunt", 60.0], ["Spark", 200.0]])
+
+    def test_tracker_dwell_exposure_and_load(self):
+        ws = _import("wallstats")
+        t = ws.WallTracker("g-1-0")
+        for x in (200, 40, 40, 40, 200):               # interior, 3 wall ticks, interior
+            t.tick(5, x, 250)
+        for _ in range(4):
+            t.tick(5, 30, 250)
+        r = t.death(5, 30, 250, [("Grunt", 60, 250)], 9)
+        self.assertEqual((r["dwell"], r["wall"], r["corner"], r["near"]), (4, "L", False, [["Grunt", 30.0]]))
+        t.tick(6, 300, 250)
+        t.death(6, 300, 250, [("Hulk", 320, 250)], 20)  # interior death
+        t.death(30, 30, 30, [], 21)                     # out of band
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "x.jsonl" + ws.SUFFIX)
+            t.write(path)
+            g = ws.load_game(path, (5, 25))
+        self.assertEqual((g["ticks"], g["wall_ticks"], g["wall_deaths"], g["int_deaths"]), (10, 7, 1, 1))
+        self.assertEqual(g["dwells"], [4])
+        m = ws.wall_metrics([(g, 2)])
+        self.assertAlmostEqual(m["wall_exposure"], 0.7)
+        self.assertAlmostEqual(m["wall_death_share"], 0.5)
+        self.assertAlmostEqual(m["wall_per_1000"], 1000 / 7)
+        self.assertAlmostEqual(m["int_per_1000"], 1000 / 3)
+        self.assertAlmostEqual(m["wall_deaths_per_wave"], 0.5)
+        self.assertEqual(ws.load_game("/nonexistent/x" + ws.SUFFIX), None)
+
+    def test_ab_stats_prints_the_wall_block(self):
+        ab = _import("ab_stats")
+        ws = _import("wallstats")
+        base = 23000
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "t2"
+            out.mkdir()
+            (out / "manifest.json").write_text(json.dumps(dict(names=["a", "b"], prefix="t2", port_base=base)))
+            arms = {"t2_a": [], "t2_b": []}
+            for t in range(6):
+                for arm, off, wall_deaths in (("a", 0, 2), ("b", 2000, 1)):
+                    port = base + off + t
+                    arms[f"t2_{arm}"].append(_episode(f"t2_{arm}", port, 12))
+                    tr = ws.WallTracker(f"t2_{arm}-{port}-1")
+                    for _ in range(10):
+                        tr.tick(8, 300, 250)
+                    for _ in range(5):
+                        tr.tick(8, 20, 250)
+                    for _ in range(wall_deaths):
+                        tr.death(8, 20, 250, [("EnforcerBullet", 40, 250)], 1)
+                    tr.death(8, 300, 250, [("Grunt", 320, 250)], 2)
+                    tr.write(str(out / f"t2_{arm}_{port}.jsonl{ws.SUFFIX}"))
+            js = out / "o.json"
+            buf = io.StringIO()
+            with mock.patch.object(ab, "load", mock.Mock(return_value=(arms, {}))), \
+                    mock.patch.object(sys, "argv", ["ab_stats", str(out), "--boot", "100", "--json", str(js)]), \
+                    contextlib.redirect_stdout(buf):
+                ab.main()
+            rep = json.loads(js.read_text())["wall"]
+            self.assertEqual(rep["trials"], 6)
+            self.assertAlmostEqual(rep["arms"]["a"]["wall_exposure"], 1 / 3)
+            self.assertAlmostEqual(rep["arms"]["a"]["wall_death_share"], 2 / 3)
+            self.assertAlmostEqual(rep["arms"]["b"]["wall_death_share"], 0.5)
+            self.assertAlmostEqual(rep["diff"]["wall_deaths_per_wave"]["diff"], -1 / 20)
+            self.assertEqual(rep["detail"]["a"]["killers_wall"], [["EnforcerBullet", 12]])
+            self.assertIn("wall_death_share", buf.getvalue())
+
+
 class RunAbTest(unittest.TestCase):
     def test_kv_routing(self):
         ra = _import("run_ab")

@@ -333,6 +333,7 @@ class ChampionBrain:
             self.coaster.reset()
         self.last_mv = 0
         self._save_reset()
+        cp.reset_wall_state()                 # FSM_WALL_LEAVE dwell / leaving mode
 
     def _save_reset(self):
         self.save_active = False     # save mode engaged on the last tick
