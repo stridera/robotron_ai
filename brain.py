@@ -14,7 +14,6 @@ routes its output to whichever controller is active.
 import json
 import math
 import os
-import time
 
 # Whether the USER pinned the planner margins / fireplan (before our
 # setdefaults make the vars exist unconditionally) — a pinned value always
@@ -62,6 +61,17 @@ from . import coords                                          # noqa: E402
 # FALLBACK_LINE_DEG of one of the 8 fire directions; none lined up = old fallback.
 FIRE_FALLBACK_REACH = float(os.environ.get("FSM_FIRE_FALLBACK_REACH", "0"))
 FALLBACK_LINE_DEG = 12.0
+# FSM_FIRE_FALLBACK_AIM (int, 0 = off): replaces only the LAST fallback step, the fire along the
+# MOVE direction (fr = mv) taken when the FSM has no shot and no target is lined up. On the console
+# 28% of shots hit nothing and 3.8% point only at a civilian; enemies exist elsewhere 80-90% of the
+# time. 1 = fire in the 8-way direction of the NEAREST target that is not family / hulk / electrode,
+# at any range; 2 = of the BEST-ALIGNED such target (smallest angular error to an 8-way direction,
+# ties to the nearer) among those within FALLBACK_AIM_NEAR px, else the nearest. Same lead
+# correction and receding-spark skip as the lined-up fallback. No such target on screen = the old
+# move-direction fire. SAVE_GRUNT protected grunts are never aimed at; the SAVE_GRUNT hold (fire
+# released) bypasses this entirely.
+FIRE_FALLBACK_AIM = int(os.environ.get("FSM_FIRE_FALLBACK_AIM", "0"))
+FALLBACK_AIM_NEAR = 400.0
 LASER_PX_PER_TICK = 56.0    # 6 ROM px/frame * 4 frames * ~2.35 planner px per ROM px
 _NO_FALLBACK_AIM = frozenset(("Player", "Mikey", "Mommy", "Daddy", "Hulk", "Electrode"))
 # FSM_SAVE_GRUNT (N, 0 = off): endgame score-farming. Rescues escalate to 5000 and
@@ -75,11 +85,18 @@ _NO_FALLBACK_AIM = frozenset(("Player", "Mikey", "Mommy", "Daddy", "Hulk", "Elec
 # Off (normal killing resumes) while: no civilian is visible, a Brain or Prog is
 # on screen (they convert humans), any grunt is within SAVE_EXIT_R (60 to
 # re-enter) of the player, a hulk is within SAVE_HULK_R of the nearest civilian,
-# or save mode has used SAVE_MAX_S of wall time this wave (then locked out until
-# the next reset(), so the wave always ends).
+# or save mode has used SAVE_MAX_S of GAME time this wave (then locked out until
+# the next reset(), so the wave always ends). The cap counts decision TICKS, not wall
+# time (the old wall-clock cap never fired under the fast MAME lab): each tick spent
+# in save mode counts SAVE_REF_TICK_S / save_tick_scale seconds, i.e. 12 s = 210
+# ticks at the console's 57.1 ms reference tick (harness.REF_TICK_S; the harness
+# keeps save_tick_scale in step with its tick-count duration scale, 1.0 by default).
+# FSM_SAVE_MAX_S (default 12) sets the cap.
 SAVE_GRUNT = int(os.environ.get("FSM_SAVE_GRUNT", "0"))
 SAVE_EXTRA_KILLABLES = 3
-SAVE_EXIT_R, SAVE_REENTER_R, SAVE_HULK_R, SAVE_MAX_S = 45.0, 60.0, 80.0, 12.0
+SAVE_EXIT_R, SAVE_REENTER_R, SAVE_HULK_R = 45.0, 60.0, 80.0
+SAVE_MAX_S = float(os.environ.get("FSM_SAVE_MAX_S", "12"))
+SAVE_REF_TICK_S = 0.0571      # = harness.REF_TICK_S (the console decision tick)
 _FAMILY = frozenset(("Mikey", "Mommy", "Daddy"))
 _SAVE_OTHER_KILLABLE = frozenset(("Sphereoid", "Quark", "Enforcer", "Tank"))
 
@@ -301,7 +318,8 @@ class ChampionBrain:
         if not _USER_PINNED_FALLBACK_REACH:
             FIRE_FALLBACK_REACH = VISION_FIRE_FALLBACK_REACH if use_coaster else 0.0
         self.last_mv = 0
-        self.clock = time.monotonic       # save-grunt timer (tests inject a fake)
+        self.save_tick_scale = 1.0        # harness TickDurations keeps this = duration_scale
+        self.save_stats = {}              # lifetime counters for the lab (never read by the decision)
         self._save_reset()
         self._setup_fsm(debug)
 
@@ -336,10 +354,11 @@ class ChampionBrain:
         cp.reset_wall_state()                 # FSM_WALL_LEAVE dwell / leaving mode
 
     def _save_reset(self):
+        if getattr(self, "save_active", False):          # lab counter: save mode cut off by a death / new wave
+            self.save_stats["end_reset"] = self.save_stats.get("end_reset", 0) + 1
         self.save_active = False     # save mode engaged on the last tick
-        self.save_used = 0.0         # seconds of save mode spent this wave
+        self.save_used = 0.0         # game seconds (ticks x reference tick) of save mode this wave
         self.save_locked = False
-        self._save_t = 0.0
 
     def _player_vel(self):
         """Player velocity, px per NOMINAL tick, from the last command."""
@@ -354,39 +373,62 @@ class ChampionBrain:
         civs = [s for s in others if s[2] in _FAMILY]
         other_k = [s for s in others if s[2] in _SAVE_OTHER_KILLABLE]
         mode, prot = 0, ()
-        if (n > 0 and not self.save_locked and civs and grunts
-                and len(grunts) + len(other_k) <= n + SAVE_EXTRA_KILLABLES
-                and not any(s[2] in ("Brain", "Prog") for s in others)):
-            near = min(math.hypot(s[0] - px, s[1] - py) for s in grunts)
-            civ = min(civs, key=lambda s: (s[0] - px) ** 2 + (s[1] - py) ** 2)
-            hulk_near = any(s[2] == "Hulk" and math.hypot(s[0] - civ[0], s[1] - civ[1]) <= SAVE_HULK_R
-                            for s in others)
-            if near > (SAVE_EXIT_R if self.save_active else SAVE_REENTER_R) and not hulk_near:
-                keep = sorted(grunts, key=lambda s: -((s[0] - px) ** 2 + (s[1] - py) ** 2))[:n]
-                prot = tuple((s[0], s[1], s[2]) for s in keep)
-                mode = 2 if (not other_k and len(grunts) <= n) else 1
-        now = self.clock()
+        why = "off"
+        if n > 0 and not self.save_locked:
+            if not civs:
+                why = "no_civilian"
+            elif not grunts:
+                why = "no_grunt"
+            elif len(grunts) + len(other_k) > n + SAVE_EXTRA_KILLABLES:
+                why = "too_many_killables"
+            elif any(s[2] in ("Brain", "Prog") for s in others):
+                why = "brain_prog"
+            else:
+                near = min(math.hypot(s[0] - px, s[1] - py) for s in grunts)
+                civ = min(civs, key=lambda s: (s[0] - px) ** 2 + (s[1] - py) ** 2)
+                hulk_near = any(s[2] == "Hulk" and math.hypot(s[0] - civ[0], s[1] - civ[1]) <= SAVE_HULK_R
+                                for s in others)
+                if hulk_near:
+                    why = "hulk_near_civilian"
+                elif near <= (SAVE_EXIT_R if self.save_active else SAVE_REENTER_R):
+                    why = "grunt_close"
+                else:
+                    keep = sorted(grunts, key=lambda s: -((s[0] - px) ** 2 + (s[1] - py) ** 2))[:n]
+                    prot = tuple((s[0], s[1], s[2]) for s in keep)
+                    mode = 2 if (not other_k and len(grunts) <= n) else 1
         if mode:
             if self.save_active:
-                self.save_used += min(max(now - self._save_t, 0.0), 0.5)
+                self.save_used += SAVE_REF_TICK_S / self.save_tick_scale
             if self.save_used > SAVE_MAX_S:
-                self.save_locked, mode, prot = True, 0, ()
-        self.save_active, self._save_t = bool(mode), now
+                self.save_locked, mode, prot, why = True, 0, (), "cap"
+        elif self.save_locked and n > 0:
+            why = "locked"
+        st = self.save_stats
+        st["ticks"] = st.get("ticks", 0) + 1
+        if mode:
+            st["protect" if mode == 1 else "hold"] = st.get("protect" if mode == 1 else "hold", 0) + 1
+        if self.save_active and not mode:
+            st["end_" + why] = st.get("end_" + why, 0) + 1
+        if mode and not self.save_active:
+            st["starts"] = st.get("starts", 0) + 1
+        self.save_active = bool(mode)
         return mode, prot
 
     def _fire_context(self, sel, px, py):
         """FSM_HULK_CLOSING / FSM_FIRE_SKIP_RECEDING: the per-tick sets the FSM
         (which sees no velocities) needs, keyed by its (x, y, name) input tuples."""
         pvx, pvy = self._player_vel()
-        closing, skip = set(), set()
+        closing, skip, vel = set(), set(), {}
         for s in sel:
+            if fsm.SPARK_PERP and s[2] == "EnforcerBullet":
+                vel[(s[0], s[1], s[2])] = (s[3], s[4])
             if fsm.HULK_CLOSING and s[2] == "Hulk" \
                     and cp.hulk_closing(px, py, pvx, pvy, s[0], s[1], s[3], s[4]):
                 closing.add((s[0], s[1], s[2]))
             elif fsm.SKIP_RECEDING and cp.projectile_receding(
                     s[2], px, py, pvx, pvy, s[0], s[1], s[3], s[4]):
                 skip.add((s[0], s[1], s[2]))
-        return {'closing': closing, 'skip': skip}
+        return {'closing': closing, 'skip': skip, 'vel': vel}
 
     def _lined_up_fire(self, px, py, others, protected=()):
         """FIRE_FALLBACK_REACH: direction of the nearest killable within reach
@@ -408,6 +450,31 @@ class ChampionBrain:
                 best = (d, _dir_toward(px, py, lx, ly))
         return best[1] if best else 0
 
+    def _aim_fallback(self, px, py, others, protected=()):
+        """FIRE_FALLBACK_AIM: direction of the nearest (mode 1) or best-aligned (mode 2) killable
+        target at any range, else 0 (caller keeps the move-direction fire)."""
+        pvx, pvy = self._player_vel()
+        cands = []                                  # (distance, angular error, direction)
+        for s in others:
+            if s[2] in _NO_FALLBACK_AIM or (s[0], s[1], s[2]) in protected:
+                continue
+            d = math.hypot(s[0] - px, s[1] - py)
+            if d < 1.0:
+                continue
+            if fsm.SKIP_RECEDING and cp.projectile_receding(
+                    s[2], px, py, pvx, pvy, s[0], s[1], s[3], s[4]):
+                continue
+            lx, ly = s[0] + s[3] * d / LASER_PX_PER_TICK, s[1] + s[4] * d / LASER_PX_PER_TICK
+            ang = math.degrees(math.atan2(ly - py, lx - px))
+            cands.append((d, abs((ang + 22.5) % 45.0 - 22.5), _dir_toward(px, py, lx, ly)))
+        if not cands:
+            return 0
+        if FIRE_FALLBACK_AIM >= 2:
+            near = [c for c in cands if c[0] <= FALLBACK_AIM_NEAR]
+            if near:
+                return min(near, key=lambda c: (round(c[1], 3), c[0]))[2]
+        return min(cands, key=lambda c: c[0])[2]
+
     def _champion_action(self, sprites):
         """sprites = [(px, py, name, vx, vy), ...] incl. ('Player'). -> (mv, fr) 1..8."""
         player = next((s for s in sprites if s[2] == "Player"), None)
@@ -428,7 +495,7 @@ class ChampionBrain:
             set_fire_exclude(protected)
             if save == 1:       # the FSM must not see the grunts it is meant to spare
                 sel = [s for s in sel if (s[0], s[1], s[2]) not in protected]
-        fsm.CTX = self._fire_context(sel, px, py) if (fsm.HULK_CLOSING or fsm.SKIP_RECEDING) else None
+        fsm.CTX = self._fire_context(sel, px, py) if (fsm.HULK_CLOSING or fsm.SKIP_RECEDING or fsm.SPARK_PERP) else None
         data = [(px, py, "Player")] + [(s[0], s[1], s[2]) for s in sel]
         try:
             mv, fr = fsm.chooseOutputs(data)
@@ -440,6 +507,8 @@ class ChampionBrain:
         else:
             if fr < 1 and FIRE_FALLBACK_REACH > 0:
                 fr = self._lined_up_fire(px, py, others, protected)
+            if fr < 1 and FIRE_FALLBACK_AIM > 0:
+                fr = self._aim_fallback(px, py, others, protected)
             fr = fr if fr >= 1 else mv
         mv, fr = clearance_search(sprites, mv, fr)
         return (mv, 0) if save == 2 else (mv, fr)
