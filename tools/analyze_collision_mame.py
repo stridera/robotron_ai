@@ -71,7 +71,8 @@ def load(directory, prefix, band=(5, 25)):
             selected = [r for r in rows[gid] if band[0] <= r["wave"] <= band[1]]
             arms[arm].append(dict(info, game=gid, n=len(selected),
                 d=sum(r["deaths"] for r in selected),
-                s=sum(r["score"] for r in selected)))
+                s=sum(r["score"] for r in selected),
+                r=sum(r.get("rescues", 0) for r in selected)))
     return arms, exclusions
 
 

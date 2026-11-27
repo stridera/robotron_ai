@@ -48,6 +48,7 @@ class WallTracker:
         self.run = 0                       # consecutive in-play ticks within WALL_R of a wall
         self.waves = {}                    # wave -> [in-play ticks, ticks within WALL_R]
         self.deaths = []
+        self.save = None                   # FSM_SAVE_GRUNT counters for this game (brain.save_stats delta)
 
     def reset_run(self):
         self.run = 0
@@ -76,6 +77,8 @@ class WallTracker:
                 f.write(json.dumps(r) + "\n")
             f.write(json.dumps(dict(kind="game", game=self.game,
                                     waves={str(k): v for k, v in sorted(self.waves.items())})) + "\n")
+            if self.save:
+                f.write(json.dumps(dict(kind="save", game=self.game, stats=self.save)) + "\n")
 
 
 def load_game(path, band=(5, 25)):
@@ -87,7 +90,7 @@ def load_game(path, band=(5, 25)):
     except OSError:
         return None
     g = dict(ticks=0, wall_ticks=0, wall_deaths=0, int_deaths=0, dwells=[],
-             killers_wall=Counter(), killers_int=Counter(), corner_deaths=0)
+             killers_wall=Counter(), killers_int=Counter(), corner_deaths=0, save=Counter())
     for ln in lines:
         r = json.loads(ln)
         if r["kind"] == "game":
@@ -95,6 +98,8 @@ def load_game(path, band=(5, 25)):
                 if band[0] <= int(w) <= band[1]:
                     g["ticks"] += t
                     g["wall_ticks"] += wt
+        elif r["kind"] == "save":
+            g["save"].update(r["stats"])
         elif band[0] <= r["wave"] <= band[1]:
             near = r["wall_d"] <= WALL_R
             killer = r["near"][0][0] if r["near"] else "none"
