@@ -177,6 +177,9 @@ class SpareGrunt:
                 self.vel = (0.5 * raw[0] + 0.5 * self.vel[0], 0.5 * raw[1] + 0.5 * self.vel[1])
                 self.spd = (0.7 * self.spd + 0.3 * math.hypot(*raw)) if self.age else math.hypot(*raw)
                 self.pos = (prot_sprite[0], prot_sprite[1])
+                if self.age >= SPEED_MIN_AGE:
+                    self._bump("sp_spd_%02d" % min(int(self.spd), 20))      # smoothed speed histogram (lab)
+                    self._bump("sp_rawspd_%02d" % min(int(math.hypot(*raw)), 20))
                 if self.miss:
                     self._bump("sp_grunt_gap_%d" % min(self.miss, 5))
                 self.miss = 0
