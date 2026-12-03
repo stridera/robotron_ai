@@ -274,20 +274,22 @@ def main():
           f"act_frames={ACT_FRAMES} drop={DROP} pdrop={PDROP} noise={NOISE} lead={LEAD} lag={LAG} "
           f"| planner danger={cpl.CLEAR_DANGER} margin={cpl.CLEAR_MARGIN} fireplan={cpl.FIREPLAN} "
           f"fire_alt={cpl.FIRE_ALT}@{cpl.FIRE_ALT_R} -> {out}", flush=True)
-    waves, t0 = [], time.time()
-    for g in range(args.games):
-        gid = f"{args.arm}-{args.port}-{g}"
-        mw, sc, d, steps = play_game(env, brain, args.arm, gid, out, args.stepcap, rng, args.cap_wave,
-                                     start_wave=args.start_wave, max_waves=args.max_waves,
-                                     dump_path=args.dump_wave_state)
-        waves.append(mw)
-        print(f"[lab] game {g + 1}/{args.games}: maxW {mw:3d}  score {sc:7d}  deaths {d:2d}  "
-              f"steps {steps:5d}  ({(time.time() - t0) / (g + 1):.0f}s/game)", flush=True)
-    print(f"[lab] {args.arm}: mean maxW {np.mean(waves):.2f}  median {np.median(waves):.0f}  "
-          f"games {len(waves)}", flush=True)
-    env.close()
-    if patched_server:
-        os.unlink(patched_server)
+    try:
+        waves, t0 = [], time.time()
+        for g in range(args.games):
+            gid = f"{args.arm}-{args.port}-{g}"
+            mw, sc, d, steps = play_game(env, brain, args.arm, gid, out, args.stepcap, rng, args.cap_wave,
+                                         start_wave=args.start_wave, max_waves=args.max_waves,
+                                         dump_path=args.dump_wave_state)
+            waves.append(mw)
+            print(f"[lab] game {g + 1}/{args.games}: maxW {mw:3d}  score {sc:7d}  deaths {d:2d}  "
+                  f"steps {steps:5d}  ({(time.time() - t0) / (g + 1):.0f}s/game)", flush=True)
+        print(f"[lab] {args.arm}: mean maxW {np.mean(waves):.2f}  median {np.median(waves):.0f}  "
+              f"games {len(waves)}", flush=True)
+        env.close()
+    finally:
+        if patched_server:
+            os.unlink(patched_server)
 
 
 if __name__ == "__main__":
