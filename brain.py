@@ -367,6 +367,13 @@ class ChampionBrain:
         self._save_reset()
         cp.reset_wall_state()                 # FSM_WALL_LEAVE dwell / leaving mode
 
+    def note_death(self):
+        """Lab hook, called by the harness just before reset() on a death (counter only): which save mode
+        (0 off / 1 protect / 2 hold) the last decision was in."""
+        if sg.SPARE > 0 or SAVE_GRUNT > 0:
+            m = self.spare.mode if sg.SPARE > 0 else self.save_mode_prev
+            self.save_stats["death_mode%d" % m] = self.save_stats.get("death_mode%d" % m, 0) + 1
+
     def _save_reset(self):
         if getattr(self, "spare", None) is not None:
             self.spare.reset()

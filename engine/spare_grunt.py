@@ -36,12 +36,14 @@ DANGER_R = float(os.environ.get("FSM_SPARE_DANGER_R", "45"))
 SPEED = float(os.environ.get("FSM_SPARE_SPEED", "10"))        # px per tick (smoothed); 0 = no speed exit
 AVOID_R = float(os.environ.get("FSM_SPARE_AVOID_R", "0"))    # px, 0 = off: protect-stage movement keeps the FSM's own grunt avoidance
 REENTER_R = 75.0
+LOG = os.environ.get("FSM_SPARE_LOG", "")      # lab only: path prefix; one JSON line per lost grunt (last ticks of context)
 GRUNT_TTL = 6          # ticks a missing protected grunt is coasted before it is given up
 CIV_TTL = 6            # ticks a missing civilian is remembered
 HOLD_DELAY = 3         # ticks without any other killable before the fire stick is released
 UNREACH_TICKS = 12     # ticks with no reachable civilian before the hold is abandoned
 REF_TICK_S = 0.0571
 LANE_R = 22.0
+LASER_PX_PER_TICK = 56.0
 LEAD_TICKS = 2.0       # the grunt keeps moving during the ~2 tick actuation delay: the lane guard also checks where it will be
 KEEP_R = 110.0         # try not to walk closer than this to the grunt during the hold
 HULK_BLOCK_R = 40.0    # a civilian with a hulk this close is not reachable
@@ -147,6 +149,7 @@ class SpareGrunt:
         self.spd = 0.0
         self.trk = []               # [(tick, x, y)] recent sightings of the protected grunt
         self.last_seen = None
+        self.ring = []              # lab log only
         self.fast = 0               # consecutive ticks the windowed speed has been above SPEED
         self.shots = []             # [(tick, px, py, fire dir)] our last shots (lab diagnostics only)
         self.t = 0
@@ -163,6 +166,9 @@ class SpareGrunt:
     def update(self, px, py, others):
         """others = [(x, y, name, vx, vy)] without the player. Returns an Out."""
         self.t += 1
+        if LOG:
+            self.ring.append([self.t, round(px), round(py), None, 0])
+            del self.ring[:-16]
         seen = [(s[0], s[1]) for s in others if s[2] in FAMILY]
         civs = [[x, y, 0] for x, y in seen]
         for c in self.civs:
@@ -195,6 +201,8 @@ class SpareGrunt:
                     self.spd = math.hypot(self.trk[-1][1] - self.trk[0][1], self.trk[-1][2] - self.trk[0][2]) / span
                     ab = "a" if self.age < 30 else "b" if self.age < 90 else "c"
                     self._bump("sp_spd_%s_%02d" % (ab, min(int(self.spd), 20)))      # speed histogram by age (lab)
+                if LOG:
+                    self.ring[-1][3] = [round(self.pos[0]), round(self.pos[1])]
                 if self.miss:
                     self._bump("sp_grunt_gap_%d" % min(self.miss, 5))
                 self.miss = 0
@@ -267,23 +275,40 @@ class SpareGrunt:
         keys = ((prot_sprite[0], prot_sprite[1], prot_sprite[2]),) if (mode and prot_sprite is not None) else ()
         lanes = ()
         if mode and self.pos is not None:
-            lanes = (self.pos, (self.pos[0] + LEAD_TICKS * self.vel[0], self.pos[1] + LEAD_TICKS * self.vel[1]))
+            # where a shot decided now will find the grunt: actuation delay + the laser's flight
+            vx, vy = self.vel
+            if len(self.trk) >= 2 and self.trk[-1][0] - self.trk[0][0] >= 3:
+                sp = float(self.trk[-1][0] - self.trk[0][0])
+                vx, vy = (self.trk[-1][1] - self.trk[0][1]) / sp, (self.trk[-1][2] - self.trk[0][2]) / sp
+            lead = min(LEAD_TICKS + math.hypot(self.pos[0] - px, self.pos[1] - py) / LASER_PX_PER_TICK, 8.0)
+            lanes = (self.pos, (self.pos[0] + lead * vx, self.pos[1] + lead * vy))
         return Out(mode, keys, lanes, move, why)
 
     def note_fire(self, px, py, fr):
         if fr >= 1:
             self.shots.append((self.t, px, py, fr))
             del self.shots[:-6]
+            if LOG and self.ring:
+                self.ring[-1][4] = fr
 
     def _lost_diag(self, px, py, others, n_killables):
         """The spared grunt has been unseen for GRUNT_TTL ticks (shot, or the wave ended): was one of our
         recent shots on a lane through its last known position? (lab counters only)"""
         g = self.last_seen
         best = 1e9
+        t_seen = self.t - self.miss                 # tick of the last sighting; shots decided just before it are the ones in flight
         for (t, sx, sy, fr) in self.shots:
             u = _UNIT[fr]
-            if self.t - t <= GRUNT_TTL + 4 and (g[0] - sx) * u[0] + (g[1] - sy) * u[1] > 0.0:
+            if t_seen - 4 <= t <= t_seen + 1 and (g[0] - sx) * u[0] + (g[1] - sy) * u[1] > 0.0:
                 best = min(best, abs((g[0] - sx) * u[1] - (g[1] - sy) * u[0]))
+        if LOG:
+            import json
+            ev = dict(last_seen=[round(g[0]), round(g[1])], ring=self.ring, best_lat=round(best), n_killables=n_killables,
+                      others=[[round(s[0]), round(s[1]), s[2]] for s in others
+                              if s[2] != "Mikey" and math.hypot(s[0] - g[0], s[1] - g[1]) < 220],
+                      civs=[[round(c[0]), round(c[1])] for c in self.civs])
+            with open("%s.%d" % (LOG, os.getpid()), "a") as f:
+                f.write(json.dumps(ev) + "\n")
         self._bump("sp_lost_lane22" if best <= 22 else "sp_lost_lane45" if best <= 45 else "sp_lost_nolane")
         if math.hypot(g[0] - px, g[1] - py) > 250:
             self._bump("sp_lost_far")

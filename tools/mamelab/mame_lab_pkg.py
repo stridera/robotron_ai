@@ -152,6 +152,7 @@ def play_game(env, brain, arm, game_id, out_path, stepcap, rng, cap_wave):
             wave_deaths += 1
             wall.death(prev_wave, px, py,
                        [(n, *_gxgy_to_pixel(gx, gy)) for _a, n, gx, gy in ents], steps)
+            getattr(brain, 'note_death', lambda: None)()   # save-mode counter: mode at the time of death
             brain.reset()                             # harness resets on death
             hist.clear()
             last_mv = 0
