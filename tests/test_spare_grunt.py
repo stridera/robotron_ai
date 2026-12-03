@@ -68,7 +68,7 @@ class StateMachine(Base):
             o = self.up(near, MOMMY, ENF)
             self.assertEqual(o.mode, 1)
             self.assertEqual(o.keys, ())       # nothing to hide this tick ...
-            self.assertEqual(len(o.pos), 1)    # ... but the lane guard still knows where it is
+            self.assertEqual(len(o.pos), 2)    # ... but the lane guard still knows where it is (now and 2 ticks on)
         o = self.up(near, S(522, 250, "Grunt"), MOMMY, ENF)   # and it is the SAME grunt when it reappears
         self.assertEqual((o.mode, o.keys), (1, ((522.0, 250.0, "Grunt"),)))
         self.assertEqual(self.stats.get("sp_picks"), 1)
