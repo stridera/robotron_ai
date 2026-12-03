@@ -37,7 +37,8 @@ SPEED = float(os.environ.get("FSM_SPARE_SPEED", "10"))        # px per tick (smo
 AVOID_R = float(os.environ.get("FSM_SPARE_AVOID_R", "0"))    # px, 0 = off: protect-stage movement keeps the FSM's own grunt avoidance
 REENTER_R = 75.0
 LOG = os.environ.get("FSM_SPARE_LOG", "")      # lab only: path prefix; one JSON line per lost grunt (last ticks of context)
-GRUNT_TTL = 6          # ticks a missing protected grunt is coasted before it is given up
+GATE0, GATE_STEP, GATE_MAX = 35.0, 12.0, 110.0   # px: track gate around the last sighting, + per missed tick
+GRUNT_TTL = 8          # ticks a missing protected grunt is coasted before it is given up
 CIV_TTL = 6            # ticks a missing civilian is remembered
 HOLD_DELAY = 3         # ticks without any other killable before the fire stick is released
 UNREACH_TICKS = 12     # ticks with no reachable civilian before the hold is abandoned
@@ -63,9 +64,10 @@ def lane_hits(px, py, fr, prot_pos, r=LANE_R):
     u = _UNIT.get(fr)
     if u is None:
         return False
-    for gx, gy in prot_pos:
+    for g in prot_pos:
+        gx, gy = g[0], g[1]
         t = (gx - px) * u[0] + (gy - py) * u[1]
-        if t > 0.0 and abs((gx - px) * u[1] - (gy - py) * u[0]) <= r:
+        if t > 0.0 and abs((gx - px) * u[1] - (gy - py) * u[0]) <= (g[2] if len(g) > 2 else r):
             return True
     return False
 
@@ -77,7 +79,7 @@ def guard_fire(px, py, fr, prot_pos, targets):
         return fr, False
     best = None
     for tx, ty in targets:
-        if any(math.hypot(tx - gx, ty - gy) < 6.0 for gx, gy in prot_pos):
+        if any(math.hypot(tx - g[0], ty - g[1]) < 6.0 for g in prot_pos):
             continue
         d = math.hypot(tx - px, ty - py)
         if d < 1.0:
@@ -138,11 +140,15 @@ class SpareGrunt:
         self.stats[k] = self.stats.get(k, 0) + n
 
     def reset(self):
+        if getattr(self, "engaged", False):
+            self._bump("sp_waves_engaged")
         if getattr(self, "pos", None) is not None:
             self._bump("end_reset")
             if self.mode == 2:
                 self._bump("holdend_reset")
         self.pos = None             # protected grunt (x, y) or None
+        self.last_end = None        # (tick, why) of the last release (lab counters: deaths soon after it)
+        self.engaged = False        # sparing happened in this wave (lab counters)
         self.vel = (0.0, 0.0)
         self.miss = 0
         self.age = 0                # ticks the current grunt has been tracked
@@ -183,14 +189,12 @@ class SpareGrunt:
         why = "off"
         prot_sprite = None
         if self.pos is not None:                      # follow the track through dropouts
-            pred = (self.pos[0] + self.vel[0] * (1 + self.miss), self.pos[1] + self.vel[1] * (1 + self.miss))
-            gate = min(40.0 + 10.0 * self.miss, 90.0)
-            near = [s for s in grunts if math.hypot(s[0] - pred[0], s[1] - pred[1]) <= gate]
+            # match around the LAST SEEN position, the gate widening with every missed tick (a coasted
+            # prediction from a noisy velocity drifted off the real grunt and lost the track)
+            gate = min(GATE0 + GATE_STEP * self.miss, GATE_MAX)
+            near = [s for s in grunts if math.hypot(s[0] - self.pos[0], s[1] - self.pos[1]) <= gate]
             if near:
-                prot_sprite = min(near, key=lambda s: math.hypot(s[0] - pred[0], s[1] - pred[1]))
-                k = 1 + self.miss
-                raw = ((prot_sprite[0] - self.pos[0]) / k, (prot_sprite[1] - self.pos[1]) / k)
-                self.vel = (0.5 * raw[0] + 0.5 * self.vel[0], 0.5 * raw[1] + 0.5 * self.vel[1])
+                prot_sprite = min(near, key=lambda s: math.hypot(s[0] - self.pos[0], s[1] - self.pos[1]))
                 self.pos = self.last_seen = (prot_sprite[0], prot_sprite[1])
                 # speed = displacement over the last <= SPEED_WIN sightings / ticks elapsed: the 2 px
                 # detection noise differenced tick to tick would read ~3.5 px/tick even on a still grunt
@@ -210,7 +214,6 @@ class SpareGrunt:
             else:
                 self.miss += 1
                 self._bump("sp_grunt_miss_ticks")
-                self.pos = pred
                 if self.miss > GRUNT_TTL:
                     self._bump("sp_grunt_lost")
                     self._lost_diag(px, py, others, len(killables))
@@ -252,6 +255,7 @@ class SpareGrunt:
                 self.locked = True
                 self._end("cap_hold")
         if self.pos is not None:
+            self.engaged = True
             self.quiet = self.quiet + 1 if n_other <= 0 else 0
             mode = 2 if self.quiet >= HOLD_DELAY else 1
             if mode == 2:
@@ -276,12 +280,16 @@ class SpareGrunt:
         lanes = ()
         if mode and self.pos is not None:
             # where a shot decided now will find the grunt: actuation delay + the laser's flight
-            vx, vy = self.vel
+            vx = vy = 0.0
             if len(self.trk) >= 2 and self.trk[-1][0] - self.trk[0][0] >= 3:
                 sp = float(self.trk[-1][0] - self.trk[0][0])
                 vx, vy = (self.trk[-1][1] - self.trk[0][1]) / sp, (self.trk[-1][2] - self.trk[0][2]) / sp
+                m = math.hypot(vx, vy)
+                if m > 8.0:
+                    vx, vy = vx * 8.0 / m, vy * 8.0 / m
             lead = min(LEAD_TICKS + math.hypot(self.pos[0] - px, self.pos[1] - py) / LASER_PX_PER_TICK, 8.0)
-            lanes = (self.pos, (self.pos[0] + lead * vx, self.pos[1] + lead * vy))
+            r = min(LANE_R + 6.0 * self.miss, 60.0)          # an unseen grunt could be anywhere near its last sighting
+            lanes = ((self.pos[0], self.pos[1], r), (self.pos[0] + lead * vx, self.pos[1] + lead * vy, r))
         return Out(mode, keys, lanes, move, why)
 
     def note_fire(self, px, py, fr):
@@ -320,6 +328,7 @@ class SpareGrunt:
     def _end(self, why):
         """The grunt is released (shot normally) this tick."""
         self._why = why
+        self.last_end = (self.t, why)
         if self.mode:
             self._bump("end_" + why)
             if self.mode == 2:

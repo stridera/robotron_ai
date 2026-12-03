@@ -124,6 +124,7 @@ class StateMachine(Base):
 
     def test_grunt_inside_the_danger_radius_is_released_and_respared_only_when_clear(self):
         self.assertEqual(self.up(S(PX + 100, PY, "Grunt"), MOMMY, ENF).mode, 1)
+        self.assertEqual(self.up(S(PX + 80, PY, "Grunt"), MOMMY, ENF).mode, 1)
         self.assertEqual(self.up(S(PX + 60, PY, "Grunt"), MOMMY, ENF).mode, 1)
         self.assertEqual(self.up(S(PX + 40, PY, "Grunt"), MOMMY, ENF).mode, 0)    # inside DANGER_R: shoot it
         self.assertEqual(self.stats.get("end_grunt_close"), 1)

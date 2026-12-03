@@ -373,6 +373,13 @@ class ChampionBrain:
         if sg.SPARE > 0 or SAVE_GRUNT > 0:
             m = self.spare.mode if sg.SPARE > 0 else self.save_mode_prev
             self.save_stats["death_mode%d" % m] = self.save_stats.get("death_mode%d" % m, 0) + 1
+            if sg.SPARE > 0:
+                if self.spare.engaged:
+                    self.save_stats["death_spare_wave"] = self.save_stats.get("death_spare_wave", 0) + 1
+                le = self.spare.last_end
+                if le is not None and self.spare.t - le[0] <= 20:
+                    k = "death_after_" + le[1]
+                    self.save_stats[k] = self.save_stats.get(k, 0) + 1
 
     def _save_reset(self):
         if getattr(self, "spare", None) is not None:
@@ -621,7 +628,7 @@ class ChampionBrain:
             mv, fr = 1, 1
         mv = mv if mv >= 1 else 1
         if spare is not None and save == 1 and sg.AVOID_R > 0 and spare.pos and spare.keys:
-            gx, gy = spare.pos[0]
+            gx, gy = spare.pos[0][0], spare.pos[0][1]
             dnow = math.hypot(gx - px, gy - py)
             if dnow < sg.AVOID_R:       # the FSM's own flee-a-grunt movement, if it does not walk toward it
                 try:
