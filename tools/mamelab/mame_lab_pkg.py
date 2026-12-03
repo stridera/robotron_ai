@@ -24,6 +24,7 @@ os.environ.setdefault("MAME_RL_RESEED", "1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import labpaths                                                       # noqa: E402
 import startwave                                                      # noqa: E402
+import trace_ep                                                       # noqa: E402
 import wallstats                                                      # noqa: E402
 # External dependencies (see docs/MAME_LAB.md): the MAME gym in robotron-rl, and
 # mame_score.py from the dev tree (~/Code/robotron, no git remote; NOT vendored).
@@ -141,6 +142,8 @@ def play_game(env, brain, arm, game_id, out_path, stepcap, rng, cap_wave,
             rows.append(row)
 
     wall = wallstats.WallTracker(game_id)            # wall-death instrument (docs/MAME_LAB.md)
+    ept = trace_ep.EpTrace(game_id) if os.environ.get("LAB_TRACE") == "1" else None   # per-tick trace (off by default)
+    last_cmd = 0
     save0 = dict(getattr(brain, 'save_stats', {}))   # FSM_SAVE_GRUNT counters at game start
     while steps < stepcap:
         packet = env._last_packet
@@ -166,6 +169,10 @@ def play_game(env, brain, arm, game_id, out_path, stepcap, rng, cap_wave,
             mv, fr = brain.decide((px, py), hist[0])
             last_mv = mv
             action = (mv, fr)
+        if ept is not None and h["game_state"] == 0:
+            last_cmd = action[0]
+            ept.tick(steps, prev_wave, px, py, action[0], action[1],
+                     [(n, *_gxgy_to_pixel(gx, gy)) for _a, n, gx, gy in ents])
         act_q.append(action)
         mv_now, fr_now = act_q.popleft()
         if mv_now == 0:
@@ -187,6 +194,9 @@ def play_game(env, brain, arm, game_id, out_path, stepcap, rng, cap_wave,
             wave_deaths += 1
             wall.death(prev_wave, px, py,
                        [(n, *_gxgy_to_pixel(gx, gy)) for _a, n, gx, gy in ents], steps)
+            if ept is not None:
+                ept.death(steps, prev_wave, px, py, last_cmd,
+                          [(n, *_gxgy_to_pixel(gx, gy)) for _a, n, gx, gy in ents])
             brain.reset()                             # harness resets on death
             hist.clear()
             last_mv = 0
@@ -219,6 +229,8 @@ def play_game(env, brain, arm, game_id, out_path, stepcap, rng, cap_wave,
     st = getattr(brain, 'save_stats', {})
     wall.save = {k: v - save0.get(k, 0) for k, v in st.items() if v - save0.get(k, 0)}
     wall.write(out_path + wallstats.SUFFIX)
+    if ept is not None:
+        ept.write(out_path + trace_ep.SUFFIX)
     with open(out_path, "a") as f:
         for r in rows:
             f.write(json.dumps(r) + "\n")
