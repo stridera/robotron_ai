@@ -18,6 +18,7 @@ $PY tools/mamelab/run_ab.py --help
 | `tools/mamelab/ab_stats.py` | mean wave, d/w, NET, paired B-A difference with 95% bootstrap CI (stdlib only) |
 | `tools/mamelab/labpaths.py` | the configurable paths (table below) |
 | `tools/mamelab/pin_checkout.sh` | `git archive` a rev into the pinning dir and print the path for `--checkout` |
+| `tools/mamelab/startwave.py`, `wave_stats.py`, `startwave_table.py`, `wavestate_compare.py`, `same_games.py` | start-wave episodes: patched server, per-wave statistics, base table, authenticity diff, "same games" check (section "Start-wave episodes") |
 | `tools/analyze_collision_mame.py` | validity filter + W5-25 band; shared with `run_collision_mame_fresh.py`, imported by run_ab and ab_stats |
 | `~/Code/robotron/mame_lab.py` | the OLD ("legacy") lab loop, driven by `tools/run_collision_mame_fresh.py` |
 
@@ -247,6 +248,10 @@ sees the wave transition exactly as it sees a natural one. Nothing about wave N'
 
 ### Authenticity evidence
 
+*No new flag*: the first 10 seeds of the stored Nov 13 base arm (seed base 20261113, ACT 8) rerun with the new code and none of the new
+flags (original server): game line, per-wave rows and walllogs identical to the stored files for 10/10 trials (`same_games.py --strict`);
+with the patched server and `--dump-wave-state` on, 100/100 trials are identical too.
+
 *RAM*: 100 natural games (seed base 20261113, ACT 8, dumps at every wave change and at the first in-play tick) against 300 poked
 episodes each for waves 9 and 19 (`wavestate_compare.py`, files under `results/dec03/startwave/auth/`). The 22-cell snapshot
 $BDEE-$BE03 (12 difficulty variables, object counts) is identical in every sample, natural and poked; the live copy $BE5C-$BE71
@@ -271,6 +276,32 @@ wave depend on lives; match the mix when comparing with natural numbers, use `--
 * "Bozo mode" (`$2B0B`) only touches waves 1-4. Within a wave the grunt speed ramps up as grunts die (`$2AC7`); that is wave play, not history.
 * Score: extra man every 25,000 points (CMOS `$CC00`), handled above. Score does not otherwise change difficulty.
 * The wave-start safe rectangle freezes at the wave-6 size from wave 10 on (`$3903`); the same for natural and poked.
+
+### Base arm, single-wave episodes (default bot, no knobs; 2026-12-03)
+
+300 episodes per cell, `--start-wave N --start-lives 9 --max-waves 1`, seed base 20261203, results in
+`~/Code/robotron_data/mamelab/results/dec03/startwave/base/act{8,4}/w<N>` (table: `base/TABLE.md`, `PROGRESS.md` beside it). Deaths per wave
+with 95% bootstrap interval; console = `analysis_base4/out/console_perwave.json` (100 console games, reconstructed deaths per wave,
+games that reached the wave in brackets; the console games hold whatever lives they have, so it is censored by lives, the lab cell is not).
+Seconds = game seconds from the wave start to its end (death animations included). Killers = nearest non-family entity at each death (ACT 4 shown; ACT 8 is the same top 3 within a few points).
+
+| wave | ACT 8 deaths/wave | ACT 4 deaths/wave | console (n) | cleared ACT 8 / 4 | mean s ACT 8 / 4 | top 3 killers (ACT 4) |
+|---|---|---|---|---|---|---|
+| 9 | 1.75 [1.64, 1.86] | 1.49 [1.37, 1.60] | 1.21 (100) | 99% / 100% | 25 / 23 | Grunt 49%, EnforcerBullet 41%, Hulk 6% |
+| 19 | 2.64 [2.49, 2.79] | 2.26 [2.12, 2.40] | 1.39 (99) | 100% / 100% | 29 / 28 | Grunt 61%, EnforcerBullet 30%, Hulk 5% |
+| 29 | 3.47 [3.32, 3.63] | 2.95 [2.79, 3.12] | 1.81 (89) | 100% / 100% | 35 / 33 | Grunt 66%, EnforcerBullet 21%, Hulk 4% |
+| 39 | 4.06 [3.88, 4.24] | 3.68 [3.51, 3.86] | 2.47 (53) | 99% / 100% | 39 / 38 | Grunt 67%, EnforcerBullet 18%, Hulk 8% |
+| 25 | 1.90 [1.82, 1.99] | 1.60 [1.51, 1.69] | 1.37 (95) | 100% / 100% | 33 / 32 | CruiseMissile 63%, Grunt 12%, EnforcerBullet 11% |
+| 30 | 2.24 [2.14, 2.34] | 1.81 [1.73, 1.90] | 1.49 (84) | 100% / 100% | 35 / 33 | CruiseMissile 60%, Grunt 17%, Electrode 6% |
+| 35 | 2.97 [2.87, 3.08] | 2.50 [2.40, 2.60] | 1.82 (70) | 100% / 100% | 40 / 38 | CruiseMissile 55%, Grunt 21%, TankShell 5% |
+| 40 | 3.06 [2.96, 3.16] | 2.72 [2.61, 2.82] | 2.20 (41) | 100% / 100% | 42 / 40 | CruiseMissile 52%, Grunt 29%, Hulk 4% |
+
+Both ACT settings are 1.2-1.9 times the console's deaths per wave on these waves. ACT 4 is closer (mean ratio 1.37, RMS gap 0.75
+deaths against 1.60 and 1.12 for ACT 8) and its shape across the eight waves is as good (Pearson 0.92 against 0.90), so ACT 4 tracks the console better here,
+as it does for the wave numbers of natural games (above). Grunt-swarm waves (9, 19, 29, 39) are grunt deaths (47-67%), the brain waves
+(25, 30, 35, 40) are cruise-missile deaths (52-64% at ACT 4). Deaths per wave rise with depth in both groups, the swarm waves faster.
+Two caveats the table cannot remove: only waves 9 and 19 have a natural lab counterpart to check against (above), and the console
+numbers are censored by lives while these are not.
 
 ### Caveats
 
