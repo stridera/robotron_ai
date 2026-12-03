@@ -30,7 +30,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         _all_off()
         self.saved = (sg.SPARE, sg.START, sg.HOLD_CAP_S, sg.PROT_CAP_S, sg.DANGER_R, sg.SPEED)
-        sg.SPARE, sg.START, sg.HOLD_CAP_S, sg.PROT_CAP_S, sg.DANGER_R, sg.SPEED = 1, 6, 12.0, 40.0, 45.0, 8.0
+        sg.SPARE, sg.START, sg.HOLD_CAP_S, sg.PROT_CAP_S, sg.DANGER_R, sg.SPEED = 1, 6, 12.0, 40.0, 45.0, 10.0
         self.stats = {}
         self.m = sg.SpareGrunt(self.stats)
 
@@ -48,7 +48,7 @@ class OffByDefault(unittest.TestCase):
         self.assertEqual(knobs.REGISTRY["FSM_SPARE_GRUNT"][0], "0")
         self.assertEqual(sg.SPARE, 0)
         for k, v in (("FSM_SPARE_START", "6"), ("FSM_SPARE_MAX_S", "12"), ("FSM_SPARE_PROT_S", "40"),
-                     ("FSM_SPARE_DANGER_R", "45"), ("FSM_SPARE_SPEED", "8")):
+                     ("FSM_SPARE_DANGER_R", "45"), ("FSM_SPARE_SPEED", "10")):
             self.assertEqual(knobs.REGISTRY[k][0], v)
 
     def test_off_never_touches_the_decision(self):
@@ -245,6 +245,17 @@ class BrainWiring(Base):
         self.tick(GRUNT_FAR, MOMMY)
         self.assertEqual(self.b.save_stats.get("ticks"), 2)         # the new machine counts into the same dict
         self.assertEqual(self.b.spare.mode, 1)
+
+    def test_avoid_r_flees_a_close_spared_grunt_like_any_grunt(self):
+        scene = [S(PX + 90, PY, "Grunt"), S(300, 60, "Enforcer"), S(PX, PY + 200, "Mommy")]
+        sg.AVOID_R = 130.0
+        try:
+            mv_on, _ = self.tick(*scene)
+        finally:
+            sg.AVOID_R = 0.0
+        self.assertEqual(self.b.spare.mode, 1)
+        self.assertIn("sp_avoid_moves", self.b.save_stats)
+        self.assertNotIn(mv_on, (2, 3, 4))                       # never toward the grunt in the east
 
     def test_reset_clears_the_track(self):
         self.tick(GRUNT_FAR, MOMMY)
