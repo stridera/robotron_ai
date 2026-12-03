@@ -709,6 +709,25 @@ the base arm is not a lucky draw (it reproduces the Nov 13 base bit for bit on t
 hand and A/B for months is simply at a local optimum where small steering and targeting changes cost more
 than they win. All five knobs stay in the code, off, for anyone who wants a console test.
 
+**Dec 3: the rebuilt spare-a-grunt (`FSM_SPARE_GRUNT`, `engine/spare_grunt.py`), same lab, same base arm.**
+The Nov 26 test was not fair (hold 3 ticks per entry). Diagnosis on 60 instrumented games: the spared grunt
+or the last civilian was missing from the detections on about 12% / 10% of ticks, and the old code ended
+the stay on any single miss; with early protect the "farthest grunt" identity flipped on 28% of protect
+ticks; a shot lane passed the protected grunt on 4.7% of protect ticks (FSM shot 5.6%, move-direction
+fallback 3.6%, fire alternation 3.3%, planned fire 8%); a grunt was gone while enemies and civilians
+remained in 79% of waves, and hold was reached in 9% of waves. The rebuild tracks the grunt and the
+civilians through dropouts, refuses every shot whose lane passes the grunt, drops the hulk exit for a
+nearest-first tour that goes first to the civilian a hulk is closing on, and releases the grunt on
+no civilian / grunt inside a danger radius / speed / caps. 300 paired games each: danger radius 90 px
+NET -0.014 [-0.039, +0.009] (hold 0.40% of ticks) and -0.018 [-0.042, +0.005] (0.36%); danger radius
+45 px (the only setting with a clearly longer hold: 0.95% of ticks, 25.7 ticks = 1.5 s per hold,
+366 holds in 300 games) NET **-0.040** [-0.064, -0.016], deaths per wave +0.044, rescues 7.58 against 7.53.
+Why: holds happen in only about 6-10% of waves and last 1-1.5 s, which collects 0.6-0.7 rescues per hold
+(about +0.01 NET at most); the lone grunt closes to 90 px in half of all stays (it is about 4 px per tick
+against the player's 9.4, but the tour walks toward civilians, not away), and releasing it at 45 px costs
+deaths (a death within 20 ticks of 22% of those releases) while releasing it at 90 px ends the hold.
+Deaths inside protect and hold are proportional to the time spent there; they are not the cost.
+
 </details>
 
 <details>
