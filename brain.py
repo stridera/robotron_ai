@@ -598,6 +598,7 @@ class ChampionBrain:
             spare = self.spare.update(px, py, others)
             save, protected = spare.mode, spare.keys
             set_fire_exclude(protected)
+            sel_full = sel
             if save:            # neither stage lets the FSM see (aim at / flee) the spared grunt
                 sel = [s for s in sel if (s[0], s[1], s[2]) not in protected]
         elif SAVE_GRUNT > 0:
@@ -612,6 +613,18 @@ class ChampionBrain:
         except Exception:
             mv, fr = 1, 1
         mv = mv if mv >= 1 else 1
+        if spare is not None and save == 1 and sg.AVOID_R > 0 and spare.pos and spare.keys:
+            gx, gy = spare.pos[0]
+            dnow = math.hypot(gx - px, gy - py)
+            if dnow < sg.AVOID_R:       # the FSM's own flee-a-grunt movement, if it does not walk toward it
+                try:
+                    mv2, _ = fsm.chooseOutputs([(px, py, "Player")] + [(s[0], s[1], s[2]) for s in sel_full])
+                except Exception:
+                    mv2 = 0
+                st2 = cp.DXY.get(mv2)
+                if st2 and math.hypot(gx - px - 2 * st2[0], gy - py - 2 * st2[1]) >= dnow - 1.0:
+                    mv = mv2
+                    self.save_stats["sp_avoid_moves"] = self.save_stats.get("sp_avoid_moves", 0) + 1
         if spare is not None and save == 2 and spare.move:
             mv = spare.move     # hold: walk the civilians (nearest first), clear of the grunt and hulks
         dg = SAVE_DIAG and save == 1 and bool(protected)

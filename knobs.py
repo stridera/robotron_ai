@@ -111,8 +111,11 @@ REGISTRY = OrderedDict([
     ("FSM_SPARE_MAX_S", ("12", "FSM_SPARE_GRUNT: hold seconds per wave (game ticks x 57.1 ms) before the grunt is shot")),
     ("FSM_SPARE_PROT_S", ("40", "FSM_SPARE_GRUNT: protect-stage seconds per wave before the grunt is shot")),
     ("FSM_SPARE_DANGER_R", ("45", "FSM_SPARE_GRUNT: px, shoot the spared grunt when it is this close")),
-    ("FSM_SPARE_SPEED", ("8", "FSM_SPARE_GRUNT: px/tick, shoot the spared grunt when its smoothed speed exceeds "
+    ("FSM_SPARE_SPEED", ("10", "FSM_SPARE_GRUNT: px/tick, shoot the spared grunt when its smoothed speed exceeds "
                               "this (it has sped up); 0 = never")),
+    ("FSM_SPARE_AVOID_R", ("0", "FSM_SPARE_GRUNT: px, 0 = off. In the protect stage, with the spared grunt this close, "
+                                "take the move the FSM would pick if it could SEE the grunt (flee it, as for any grunt) "
+                                "unless that move closes on the grunt; fire is still decided with the grunt hidden. Try 130")),
     ("FSM_SAVE_DIAG", ("0", "1 = lab only: extra FSM_SAVE_GRUNT diagnostic counters (dg_*) in brain.save_stats; "
                             "never changes a decision")),
     ("FSM_FIRE_FALLBACK_AIM", ("0", "0/1/2, 0 = off. Replaces only the LAST fire fallback (firing along the move "

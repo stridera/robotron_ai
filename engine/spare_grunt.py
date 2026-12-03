@@ -33,7 +33,8 @@ START = int(os.environ.get("FSM_SPARE_START", "6"))          # killables left (g
 HOLD_CAP_S = float(os.environ.get("FSM_SPARE_MAX_S", "12"))  # hold seconds per wave (game ticks x 57.1 ms)
 PROT_CAP_S = float(os.environ.get("FSM_SPARE_PROT_S", "40"))  # protect seconds per wave
 DANGER_R = float(os.environ.get("FSM_SPARE_DANGER_R", "45"))
-SPEED = float(os.environ.get("FSM_SPARE_SPEED", "8"))        # px per tick (smoothed); 0 = no speed exit
+SPEED = float(os.environ.get("FSM_SPARE_SPEED", "10"))        # px per tick (smoothed); 0 = no speed exit
+AVOID_R = float(os.environ.get("FSM_SPARE_AVOID_R", "0"))    # px, 0 = off: protect-stage movement keeps the FSM's own grunt avoidance
 REENTER_R = 75.0
 GRUNT_TTL = 6          # ticks a missing protected grunt is coasted before it is given up
 CIV_TTL = 6            # ticks a missing civilian is remembered
@@ -45,6 +46,7 @@ LEAD_TICKS = 2.0       # the grunt keeps moving during the ~2 tick actuation del
 KEEP_R = 110.0         # try not to walk closer than this to the grunt during the hold
 HULK_BLOCK_R = 40.0    # a civilian with a hulk this close is not reachable
 HULK_THREAT_R = 140.0  # a hulk this close to a civilian threatens it: go there first
+SPEED_PERSIST = 3      # consecutive ticks above SPEED before the speed exit fires
 SPEED_WIN = 8          # sightings in the speed window
 SPEED_MIN_SPAN = 4     # ticks the window must span before there is a speed (and a speed exit)
 
@@ -145,6 +147,7 @@ class SpareGrunt:
         self.spd = 0.0
         self.trk = []               # [(tick, x, y)] recent sightings of the protected grunt
         self.last_seen = None
+        self.fast = 0               # consecutive ticks the windowed speed has been above SPEED
         self.shots = []             # [(tick, px, py, fire dir)] our last shots (lab diagnostics only)
         self.t = 0
         self.civs = []              # [x, y, age]
@@ -202,7 +205,7 @@ class SpareGrunt:
                 self.pos = pred
                 if self.miss > GRUNT_TTL:
                     self._bump("sp_grunt_lost")
-                    self._lost_diag(px, py)
+                    self._lost_diag(px, py, others, len(killables))
                     self._end("lost")
         n_other = len(killables) - (1 if prot_sprite is not None else 0)
         if self.pos is not None and prot_sprite is None:
@@ -214,6 +217,7 @@ class SpareGrunt:
                 if math.hypot(cand[0] - px, cand[1] - py) > REENTER_R:
                     self.pos, self.vel, self.miss, self.age, self.spd = (cand[0], cand[1]), (0.0, 0.0), 0, 0, 0.0
                     self.trk = [(self.t, cand[0], cand[1])]
+                    self.fast = 0
                     self.last_seen = (cand[0], cand[1])
                     prot_sprite = cand
                     self.quiet = self.unreach = 0
@@ -222,6 +226,7 @@ class SpareGrunt:
         elif self.pos is not None:
             self._end("locked")
 
+        self.fast = self.fast + 1 if (SPEED > 0 and self.spd > SPEED and prot_sprite is not None) else 0
         mode, move = 0, 0
         if self.pos is not None:
             gd = math.hypot(self.pos[0] - px, self.pos[1] - py)
@@ -229,7 +234,7 @@ class SpareGrunt:
                 self._end("no_civilian")
             elif gd <= DANGER_R:
                 self._end("grunt_close")
-            elif SPEED > 0 and self.spd > SPEED:
+            elif SPEED > 0 and self.fast >= SPEED_PERSIST:
                 self.locked = True
                 self._end("speed")
             elif self.prot_used > PROT_CAP_S:
@@ -270,7 +275,7 @@ class SpareGrunt:
             self.shots.append((self.t, px, py, fr))
             del self.shots[:-6]
 
-    def _lost_diag(self, px, py):
+    def _lost_diag(self, px, py, others, n_killables):
         """The spared grunt has been unseen for GRUNT_TTL ticks (shot, or the wave ended): was one of our
         recent shots on a lane through its last known position? (lab counters only)"""
         g = self.last_seen
@@ -282,6 +287,10 @@ class SpareGrunt:
         self._bump("sp_lost_lane22" if best <= 22 else "sp_lost_lane45" if best <= 45 else "sp_lost_nolane")
         if math.hypot(g[0] - px, g[1] - py) > 250:
             self._bump("sp_lost_far")
+        if any(s[2] == "Electrode" and math.hypot(s[0] - g[0], s[1] - g[1]) <= 60.0 for s in others):
+            self._bump("sp_lost_electrode60")
+        if n_killables == 0:
+            self._bump("sp_lost_nokillables")      # the wave is probably over
 
     def _end(self, why):
         """The grunt is released (shot normally) this tick."""
