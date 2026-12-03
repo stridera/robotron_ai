@@ -52,6 +52,7 @@ VEL_ALPHA = float(os.environ.get("ROBOTRON_VEL_EMA_ALPHA", "0.5"))
 TICK_SCALE = FRAMESKIP / 4.0
 ACT_STEPS = int(round(ACT_FRAMES / FRAMESKIP))
 NEUTRAL = -1
+TRACE = os.environ.get("LAB_TRACE", "0") == "1"      # per-tick trace beside the jsonl (reads only; no effect on play)
 assert FRAMESKIP == 4, "package brain is tuned in 15 Hz ticks; keep LAB_FRAMESKIP=4"
 
 
@@ -141,6 +142,7 @@ def play_game(env, brain, arm, game_id, out_path, stepcap, rng, cap_wave,
             rows.append(row)
 
     wall = wallstats.WallTracker(game_id)            # wall-death instrument (docs/MAME_LAB.md)
+    trace_f = open(out_path + ".trace", "a") if TRACE else None    # LAB_TRACE=1: per-tick trace (docs/MAME_LAB.md, Missile lab)
     save0 = dict(getattr(brain, 'save_stats', {}))   # FSM_SAVE_GRUNT counters at game start
     while steps < stepcap:
         packet = env._last_packet
@@ -166,6 +168,11 @@ def play_game(env, brain, arm, game_id, out_path, stepcap, rng, cap_wave,
             mv, fr = brain.decide((px, py), hist[0])
             last_mv = mv
             action = (mv, fr)
+        if trace_f is not None and h["game_state"] == 0:
+            trace_f.write(json.dumps({"s": steps, "w": prev_wave, "p": [round(px), round(py)], "m": action[0], "f": action[1],
+                                      "e": [[n, round(x), round(y)] for n, x, y in
+                                            ((n, *_gxgy_to_pixel(gx, gy)) for _a, n, gx, gy in ents)]},
+                                     separators=(",", ":")) + "\n")
         act_q.append(action)
         mv_now, fr_now = act_q.popleft()
         if mv_now == 0:
@@ -185,6 +192,8 @@ def play_game(env, brain, arm, game_id, out_path, stepcap, rng, cap_wave,
         if gs == 0x1B and prev_gs != 0x1B:
             deaths += 1
             wave_deaths += 1
+            if trace_f is not None:
+                trace_f.write(json.dumps({"s": steps, "w": prev_wave, "death": True}) + "\n")
             wall.death(prev_wave, px, py,
                        [(n, *_gxgy_to_pixel(gx, gy)) for _a, n, gx, gy in ents], steps)
             brain.reset()                             # harness resets on death
@@ -217,6 +226,8 @@ def play_game(env, brain, arm, game_id, out_path, stepcap, rng, cap_wave,
     if not done_waves:
         log_wave(prev_wave, sm.value)
     st = getattr(brain, 'save_stats', {})
+    if trace_f is not None:
+        trace_f.close()
     wall.save = {k: v - save0.get(k, 0) for k, v in st.items() if v - save0.get(k, 0)}
     wall.write(out_path + wallstats.SUFFIX)
     with open(out_path, "a") as f:
