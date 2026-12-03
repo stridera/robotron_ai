@@ -118,6 +118,7 @@ def play_game(env, brain, arm, game_id, out_path, stepcap, rng, cap_wave,
     episode = bool(start_wave or max_waves)             # new-style per-wave fields only when asked for
     wave_deaths, wave_score0, wave_rescues = 0, h["score"], 0
     wave_step0, wave_lives0, lives_pending = 0, prev_lives, True    # lives0 = header lives at the first in-play tick
+    saw_transition = h["game_state"] != 0     # the wave-clear screens (game_state != 0) were seen since the wave began
     deaths, max_wave, rows, steps = 0, prev_wave, [], 0
     prev_score = h["score"]
     want_play_dump, done_waves = bool(dump_path), False
@@ -145,9 +146,10 @@ def play_game(env, brain, arm, game_id, out_path, stepcap, rng, cap_wave,
         packet = env._last_packet
         h = parse_header(packet)
         ents = packet_entities(packet)
-        if lives_pending and h["game_state"] == 0:
+        saw_transition = saw_transition or h["game_state"] != 0
+        if lives_pending and saw_transition and h["game_state"] == 0:
             wave_lives0, lives_pending = h["lives"], False
-        if dump_path and want_play_dump and h["game_state"] == 0:   # first in-play tick of a wave
+        if dump_path and want_play_dump and saw_transition and h["game_state"] == 0:   # first in-play tick of a wave
             dump_wave_state(env, dump_path, game_id, "play", prev_wave, h, ents, steps)
             want_play_dump = False
         hist.append(detections(ents, rng))
@@ -195,6 +197,7 @@ def play_game(env, brain, arm, game_id, out_path, stepcap, rng, cap_wave,
             prev_wave = wave
             wave_deaths, wave_score0, wave_rescues = 0, score, 0
             wave_step0, wave_lives0, lives_pending = steps, lives, True
+            saw_transition = False
             max_wave = max(max_wave, wave)
             if dump_path:
                 dump_wave_state(env, dump_path, game_id, "transition", wave, parse_header(env._last_packet),
