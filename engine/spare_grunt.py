@@ -178,9 +178,11 @@ class SpareGrunt:
         seen = [(s[0], s[1]) for s in others if s[2] in FAMILY]
         civs = [[x, y, 0] for x, y in seen]
         for c in self.civs:
-            if c[2] < CIV_TTL and not any(math.hypot(c[0] - x, c[1] - y) < 40.0 for x, y in seen) \
-                    and math.hypot(c[0] - px, c[1] - py) > 30.0:
-                civs.append([c[0], c[1], c[2] + 1])
+            if c[2] < CIV_TTL and not any(math.hypot(c[0] - x, c[1] - y) < 40.0 for x, y in seen):
+                if math.hypot(c[0] - px, c[1] - py) > 30.0:
+                    civs.append([c[0], c[1], c[2] + 1])
+                else:
+                    self._bump("sp_touch_m%d" % self.mode)      # vanished beside the player: rescued (lab counter)
         self.civs = civs
         civ_xy = [(c[0], c[1]) for c in civs]
         grunts = [s for s in others if s[2] == "Grunt"]
@@ -344,6 +346,7 @@ class SpareGrunt:
                 self._bump("starts")
         if mode == 2 and self.mode != 2:
             self._bump("hold_starts")
+            self._bump("sp_hold_civ_start", len(self.civs))
         if self.mode == 2 and mode == 1:
             self._bump("holdend_to_protect")
         if mode == 2:
