@@ -50,6 +50,7 @@ VISION_FIRE_ALT_R = 400.0   # fire-alternation second-target radius (proxy plate
 # Vision defaults unless pinned (explicit =0 turns one off); memory path keeps 0.
 VISION_FIRE_FALLBACK_REACH = 250.0
 VISION_SKIP_RECEDING = True
+from .engine import spare_grunt as sg                         # noqa: E402
 from . import coords                                          # noqa: E402
 
 # ── Behaviour knobs (2026-11; FIRE_FALLBACK_REACH and SKIP_RECEDING are vision defaults, see ChampionBrain.__init__) ─────────────
@@ -332,6 +333,7 @@ class ChampionBrain:
         self.last_mv = 0
         self.save_tick_scale = 1.0        # harness TickDurations keeps this = duration_scale
         self.save_stats = {}              # lifetime counters for the lab (never read by the decision)
+        self.spare = sg.SpareGrunt(self.save_stats)   # FSM_SPARE_GRUNT state machine (engine/spare_grunt.py)
         self._save_reset()
         self._setup_fsm(debug)
 
@@ -366,6 +368,8 @@ class ChampionBrain:
         cp.reset_wall_state()                 # FSM_WALL_LEAVE dwell / leaving mode
 
     def _save_reset(self):
+        if getattr(self, "spare", None) is not None:
+            self.spare.reset()
         if getattr(self, "save_active", False):          # lab counter: save mode cut off by a death / new wave
             self.save_stats["end_reset"] = self.save_stats.get("end_reset", 0) + 1
         if getattr(self, "save_mode_prev", 0) == 2:
@@ -588,8 +592,15 @@ class ChampionBrain:
                             key=d2)[:cnt]:
                 used.add(id(s)); sel.append(s)
         sel += sorted([s for s in others if id(s) not in used], key=d2)[:CATCHALL_SLOTS]
-        save, protected = 0, ()
-        if SAVE_GRUNT > 0:
+        save, protected, spare = 0, (), None
+        if sg.SPARE > 0:        # FSM_SPARE_GRUNT (v2) takes precedence over FSM_SAVE_GRUNT
+            self.spare.tick_s = SAVE_REF_TICK_S / self.save_tick_scale
+            spare = self.spare.update(px, py, others)
+            save, protected = spare.mode, spare.keys
+            set_fire_exclude(protected)
+            if save:            # neither stage lets the FSM see (aim at / flee) the spared grunt
+                sel = [s for s in sel if (s[0], s[1], s[2]) not in protected]
+        elif SAVE_GRUNT > 0:
             save, protected = self._save_grunt(px, py, others)
             set_fire_exclude(protected)
             if save == 1:       # the FSM must not see the grunts it is meant to spare
@@ -601,6 +612,8 @@ class ChampionBrain:
         except Exception:
             mv, fr = 1, 1
         mv = mv if mv >= 1 else 1
+        if spare is not None and save == 2 and spare.move:
+            mv = spare.move     # hold: walk the civilians (nearest first), clear of the grunt and hulks
         dg = SAVE_DIAG and save == 1 and bool(protected)
         if save == 2:
             fr = 0              # hold fire completely
@@ -632,6 +645,12 @@ class ChampionBrain:
             self._dg_lane("final", px, py, fr, protected)
         else:
             mv, fr = clearance_search(sprites, mv, fr)
+        if spare is not None and save == 1 and fr >= 1:
+            # no fire path (FSM, fallbacks, planned fire, alternation) may put a lane through the spared grunt
+            fr, blocked = sg.guard_fire(px, py, fr, spare.pos,
+                                        [(s[0], s[1]) for s in others if s[2] in sg.KILLABLE])
+            if blocked:
+                self.save_stats["sp_laneblock"] = self.save_stats.get("sp_laneblock", 0) + 1
         return (mv, 0) if save == 2 else (mv, fr)
 
     def blind_tick(self, entities):
