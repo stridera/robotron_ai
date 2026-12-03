@@ -102,6 +102,8 @@ REGISTRY = OrderedDict([
                               "it locks out; was wall time before 2026-11-26")),
     ("FSM_SAVE_EXTRA", ("3", "FSM_SAVE_GRUNT's protect stage starts when killables <= N + this. 99 = spare the N "
                              "farthest grunts for the whole wave (only hold time then counts toward FSM_SAVE_MAX_S)")),
+    ("FSM_SAVE_DIAG", ("0", "1 = lab only: extra FSM_SAVE_GRUNT diagnostic counters (dg_*) in brain.save_stats; "
+                            "never changes a decision")),
     ("FSM_FIRE_FALLBACK_AIM", ("0", "0/1/2, 0 = off. Replaces only the LAST fire fallback (firing along the move "
                                     "direction when nothing is lined up): 1 = fire toward the nearest enemy/"
                                     "projectile at any range, 2 = toward the best-aligned one within 400 px "

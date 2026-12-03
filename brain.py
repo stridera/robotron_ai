@@ -102,6 +102,13 @@ SAVE_EXTRA_KILLABLES = int(os.environ.get("FSM_SAVE_EXTRA", "3"))
 SAVE_EXIT_R, SAVE_REENTER_R, SAVE_HULK_R = 45.0, 60.0, 80.0
 SAVE_MAX_S = float(os.environ.get("FSM_SAVE_MAX_S", "12"))
 SAVE_REF_TICK_S = 0.0571      # = harness.REF_TICK_S (the console decision tick)
+# FSM_SAVE_DIAG=1 (lab only, never read by a decision): extra FSM_SAVE_GRUNT counters in save_stats
+# (dg_*): detection dropouts of the protected grunt / the civilians, identity switches, and which fire
+# path produced a shot whose lane passes the protected grunt (SAVE_LANE_R px).
+SAVE_DIAG = os.environ.get("FSM_SAVE_DIAG", "0") == "1"
+SAVE_LANE_R = 18.0
+_DIR_UNIT = {3: (1.0, 0.0), 4: (0.7071, 0.7071), 5: (0.0, 1.0), 6: (-0.7071, 0.7071),
+             7: (-1.0, 0.0), 8: (-0.7071, -0.7071), 1: (0.0, -1.0), 2: (0.7071, -0.7071)}
 _FAMILY = frozenset(("Mikey", "Mommy", "Daddy"))
 _SAVE_OTHER_KILLABLE = frozenset(("Sphereoid", "Quark", "Enforcer", "Tank"))
 
@@ -363,10 +370,86 @@ class ChampionBrain:
             self.save_stats["end_reset"] = self.save_stats.get("end_reset", 0) + 1
         if getattr(self, "save_mode_prev", 0) == 2:
             self.save_stats["holdend_reset"] = self.save_stats.get("holdend_reset", 0) + 1
+        self._dg_reset()
         self.save_mode_prev = 0      # 0 off / 1 protect / 2 hold on the last tick
         self.save_active = False     # save mode engaged on the last tick
         self.save_used = 0.0         # game seconds (ticks x reference tick) of save mode this wave
         self.save_locked = False
+
+    def _dg_reset(self):
+        """FSM_SAVE_DIAG: per-wave flags -> wave counters, then clear the per-wave diagnostic state."""
+        st, fl = self.save_stats, getattr(self, "_dg_flags", None)
+        if fl:
+            st["dg_waves"] = st.get("dg_waves", 0) + 1
+            for k in fl:
+                st["dg_w_" + k] = st.get("dg_w_" + k, 0) + 1
+        self._dg_flags, self._dg_pos, self._dg_miss = set(), None, 0
+        self._dg_civgap, self._dg_gapact, self._dg_hold_run = 0, False, 0
+        self._dg_had_civ = False
+
+    def _dg_bump(self, k, n=1):
+        self.save_stats[k] = self.save_stats.get(k, 0) + n
+
+    def _dg_lane(self, stage, px, py, fr, protected):
+        """Count one shot from `stage` (fire dir fr) and whether its lane passes a protected grunt."""
+        if fr < 1 or fr not in _DIR_UNIT:
+            return
+        self._dg_bump("dg_n_" + stage)
+        ux, uy = _DIR_UNIT[fr]
+        for g in protected:
+            t = (g[0] - px) * ux + (g[1] - py) * uy
+            if t > 0.0 and abs((g[0] - px) * uy - (g[1] - py) * ux) <= SAVE_LANE_R:
+                self._dg_bump("dg_lane_" + stage)
+                return
+
+    def _save_diag(self, grunts, civs, other_k, mode, prot):
+        """FSM_SAVE_DIAG bookkeeping for one tick (reads only)."""
+        n = SAVE_GRUNT
+        k = len(grunts) + len(other_k)
+        if civs and 1 <= k <= n + 3:
+            self._dg_flags.add("endgame_civ")
+        if civs and not grunts and other_k:
+            self._dg_flags.add("grunt_gone_civ")
+        if mode:
+            self._dg_flags.add("protect" if mode == 1 else "hold")
+        # protected-grunt dropout / identity
+        if self._dg_pos is not None:
+            gx, gy = self._dg_pos
+            if any(math.hypot(s[0] - gx, s[1] - gy) <= 45.0 for s in grunts):
+                if self._dg_miss:
+                    self._dg_bump("dg_grunt_gap_%d" % min(self._dg_miss, 5))
+                self._dg_miss = 0
+            else:
+                self._dg_miss += 1
+                self._dg_bump("dg_grunt_miss_ticks")
+                if self._dg_miss == 1:
+                    self._dg_bump("dg_grunt_miss_events")
+                if self._dg_miss == 6:
+                    self._dg_bump("dg_prot_lost")
+        if mode and prot:
+            if self._dg_pos is not None and math.hypot(prot[0][0] - self._dg_pos[0],
+                                                       prot[0][1] - self._dg_pos[1]) > 45.0:
+                self._dg_bump("dg_prot_switch_after_miss" if self._dg_miss else "dg_prot_switch")
+            self._dg_pos = (prot[0][0], prot[0][1])
+        elif not mode:
+            self._dg_pos, self._dg_miss = None, 0
+        # civilian dropouts (gaps are only counted when civilians were seen before)
+        if not civs and (self._dg_civgap or getattr(self, "_dg_had_civ", False)):
+            if not self._dg_civgap:
+                self._dg_gapact = self.save_active
+            self._dg_civgap += 1
+        elif civs and self._dg_civgap:
+            self._dg_bump("dg_civgap_%s%d" % ("act_" if self._dg_gapact else "", min(self._dg_civgap, 6)))
+            self._dg_civgap = 0
+        self._dg_had_civ = bool(civs)
+        # hold run lengths
+        if mode == 2:
+            self._dg_hold_run += 1
+        elif self._dg_hold_run:
+            r = self._dg_hold_run
+            self._dg_bump("dg_holdlen_" + ("1" if r == 1 else "2" if r == 2 else "3" if r == 3
+                                             else "4_6" if r <= 6 else "7_12" if r <= 12 else "13p"))
+            self._dg_hold_run = 0
 
     def _player_vel(self):
         """Player velocity, px per NOMINAL tick, from the last command."""
@@ -411,6 +494,8 @@ class ChampionBrain:
                 self.save_locked, mode, prot, why = True, 0, (), "cap"
         elif self.save_locked and n > 0:
             why = "locked"
+        if SAVE_DIAG:
+            self._save_diag(grunts, civs, other_k, mode, prot)
         st = self.save_stats
         st["ticks"] = st.get("ticks", 0) + 1
         if mode:
@@ -516,15 +601,37 @@ class ChampionBrain:
         except Exception:
             mv, fr = 1, 1
         mv = mv if mv >= 1 else 1
+        dg = SAVE_DIAG and save == 1 and bool(protected)
         if save == 2:
             fr = 0              # hold fire completely
         else:
+            if dg:
+                self._dg_lane("fsm", px, py, fr, protected)
             if fr < 1 and FIRE_FALLBACK_REACH > 0:
                 fr = self._lined_up_fire(px, py, others, protected)
+                if dg:
+                    self._dg_lane("lined", px, py, fr, protected)
             if fr < 1 and FIRE_FALLBACK_AIM > 0:
                 fr = self._aim_fallback(px, py, others, protected)
-            fr = fr if fr >= 1 else mv
-        mv, fr = clearance_search(sprites, mv, fr)
+                if dg:
+                    self._dg_lane("aim", px, py, fr, protected)
+            if fr < 1:
+                fr = mv
+                if dg:
+                    self._dg_lane("movefb", px, py, fr, protected)
+        if dg:      # clearance_search, split into its two fire stages (same calls, same result)
+            mv, fr1 = cp._clearance_search_impl(sprites, mv, fr)
+            if fr1 != fr:
+                self._dg_lane("fireplan", px, py, fr1, protected)
+            fr = fr1
+            if cp.FIRE_ALT:
+                fr1 = cp._alternate_fire(sprites, fr, mv)
+                if fr1 != fr:
+                    self._dg_lane("alt", px, py, fr1, protected)
+                fr = fr1
+            self._dg_lane("final", px, py, fr, protected)
+        else:
+            mv, fr = clearance_search(sprites, mv, fr)
         return (mv, 0) if save == 2 else (mv, fr)
 
     def blind_tick(self, entities):
