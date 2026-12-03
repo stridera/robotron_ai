@@ -651,6 +651,8 @@ class ChampionBrain:
                                         [(s[0], s[1]) for s in others if s[2] in sg.KILLABLE])
             if blocked:
                 self.save_stats["sp_laneblock"] = self.save_stats.get("sp_laneblock", 0) + 1
+        if spare is not None:
+            self.spare.note_fire(px, py, 0 if save == 2 else fr)
         return (mv, 0) if save == 2 else (mv, fr)
 
     def blind_tick(self, entities):

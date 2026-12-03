@@ -40,11 +40,13 @@ CIV_TTL = 6            # ticks a missing civilian is remembered
 HOLD_DELAY = 3         # ticks without any other killable before the fire stick is released
 UNREACH_TICKS = 12     # ticks with no reachable civilian before the hold is abandoned
 REF_TICK_S = 0.0571
-LANE_R = 18.0
+LANE_R = 22.0
+LEAD_TICKS = 2.0       # the grunt keeps moving during the ~2 tick actuation delay: the lane guard also checks where it will be
 KEEP_R = 110.0         # try not to walk closer than this to the grunt during the hold
 HULK_BLOCK_R = 40.0    # a civilian with a hulk this close is not reachable
 HULK_THREAT_R = 140.0  # a hulk this close to a civilian threatens it: go there first
-SPEED_MIN_AGE = 4      # matched ticks before the speed exit may fire
+SPEED_WIN = 8          # sightings in the speed window
+SPEED_MIN_SPAN = 4     # ticks the window must span before there is a speed (and a speed exit)
 
 FAMILY = frozenset(("Mikey", "Mommy", "Daddy"))
 KILLABLE = frozenset(("Grunt", "Brain", "Prog", "Sphereoid", "Spheroid", "Quark", "Enforcer", "Tank"))
@@ -141,6 +143,10 @@ class SpareGrunt:
         self.miss = 0
         self.age = 0                # ticks the current grunt has been tracked
         self.spd = 0.0
+        self.trk = []               # [(tick, x, y)] recent sightings of the protected grunt
+        self.last_seen = None
+        self.shots = []             # [(tick, px, py, fire dir)] our last shots (lab diagnostics only)
+        self.t = 0
         self.civs = []              # [x, y, age]
         self.mode = 0
         self.quiet = 0
@@ -153,6 +159,7 @@ class SpareGrunt:
     # ------------------------------------------------------------------
     def update(self, px, py, others):
         """others = [(x, y, name, vx, vy)] without the player. Returns an Out."""
+        self.t += 1
         seen = [(s[0], s[1]) for s in others if s[2] in FAMILY]
         civs = [[x, y, 0] for x, y in seen]
         for c in self.civs:
@@ -175,11 +182,16 @@ class SpareGrunt:
                 k = 1 + self.miss
                 raw = ((prot_sprite[0] - self.pos[0]) / k, (prot_sprite[1] - self.pos[1]) / k)
                 self.vel = (0.5 * raw[0] + 0.5 * self.vel[0], 0.5 * raw[1] + 0.5 * self.vel[1])
-                self.spd = (0.7 * self.spd + 0.3 * math.hypot(*raw)) if self.age else math.hypot(*raw)
-                self.pos = (prot_sprite[0], prot_sprite[1])
-                if self.age >= SPEED_MIN_AGE:
-                    self._bump("sp_spd_%02d" % min(int(self.spd), 20))      # smoothed speed histogram (lab)
-                    self._bump("sp_rawspd_%02d" % min(int(math.hypot(*raw)), 20))
+                self.pos = self.last_seen = (prot_sprite[0], prot_sprite[1])
+                # speed = displacement over the last <= SPEED_WIN sightings / ticks elapsed: the 2 px
+                # detection noise differenced tick to tick would read ~3.5 px/tick even on a still grunt
+                self.trk.append((self.t, self.pos[0], self.pos[1]))
+                del self.trk[:-SPEED_WIN]
+                span = self.trk[-1][0] - self.trk[0][0]
+                if span >= SPEED_MIN_SPAN:
+                    self.spd = math.hypot(self.trk[-1][1] - self.trk[0][1], self.trk[-1][2] - self.trk[0][2]) / span
+                    ab = "a" if self.age < 30 else "b" if self.age < 90 else "c"
+                    self._bump("sp_spd_%s_%02d" % (ab, min(int(self.spd), 20)))      # speed histogram by age (lab)
                 if self.miss:
                     self._bump("sp_grunt_gap_%d" % min(self.miss, 5))
                 self.miss = 0
@@ -190,6 +202,7 @@ class SpareGrunt:
                 self.pos = pred
                 if self.miss > GRUNT_TTL:
                     self._bump("sp_grunt_lost")
+                    self._lost_diag(px, py)
                     self._end("lost")
         n_other = len(killables) - (1 if prot_sprite is not None else 0)
         if self.pos is not None and prot_sprite is None:
@@ -200,6 +213,8 @@ class SpareGrunt:
                 cand = max(grunts, key=lambda s: (s[0] - px) ** 2 + (s[1] - py) ** 2)
                 if math.hypot(cand[0] - px, cand[1] - py) > REENTER_R:
                     self.pos, self.vel, self.miss, self.age, self.spd = (cand[0], cand[1]), (0.0, 0.0), 0, 0, 0.0
+                    self.trk = [(self.t, cand[0], cand[1])]
+                    self.last_seen = (cand[0], cand[1])
                     prot_sprite = cand
                     self.quiet = self.unreach = 0
                     n_other = len(killables) - 1
@@ -214,7 +229,7 @@ class SpareGrunt:
                 self._end("no_civilian")
             elif gd <= DANGER_R:
                 self._end("grunt_close")
-            elif SPEED > 0 and self.age >= SPEED_MIN_AGE and self.spd > SPEED:
+            elif SPEED > 0 and self.spd > SPEED:
                 self.locked = True
                 self._end("speed")
             elif self.prot_used > PROT_CAP_S:
@@ -245,7 +260,28 @@ class SpareGrunt:
         self._count(mode)
         self.mode = mode
         keys = ((prot_sprite[0], prot_sprite[1], prot_sprite[2]),) if (mode and prot_sprite is not None) else ()
-        return Out(mode, keys, (self.pos,) if mode and self.pos is not None else (), move, why)
+        lanes = ()
+        if mode and self.pos is not None:
+            lanes = (self.pos, (self.pos[0] + LEAD_TICKS * self.vel[0], self.pos[1] + LEAD_TICKS * self.vel[1]))
+        return Out(mode, keys, lanes, move, why)
+
+    def note_fire(self, px, py, fr):
+        if fr >= 1:
+            self.shots.append((self.t, px, py, fr))
+            del self.shots[:-6]
+
+    def _lost_diag(self, px, py):
+        """The spared grunt has been unseen for GRUNT_TTL ticks (shot, or the wave ended): was one of our
+        recent shots on a lane through its last known position? (lab counters only)"""
+        g = self.last_seen
+        best = 1e9
+        for (t, sx, sy, fr) in self.shots:
+            u = _UNIT[fr]
+            if self.t - t <= GRUNT_TTL + 4 and (g[0] - sx) * u[0] + (g[1] - sy) * u[1] > 0.0:
+                best = min(best, abs((g[0] - sx) * u[1] - (g[1] - sy) * u[0]))
+        self._bump("sp_lost_lane22" if best <= 22 else "sp_lost_lane45" if best <= 45 else "sp_lost_nolane")
+        if math.hypot(g[0] - px, g[1] - py) > 250:
+            self._bump("sp_lost_far")
 
     def _end(self, why):
         """The grunt is released (shot normally) this tick."""
