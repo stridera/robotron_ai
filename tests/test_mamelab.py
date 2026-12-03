@@ -179,6 +179,134 @@ class RunAbTest(unittest.TestCase):
         self.assertIn("--port-base", buf.getvalue())
 
 
+class StartWaveTest(unittest.TestCase):
+    """startwave.py (patched MAME server, env), wave_stats.py, wavestate_compare.py, run_ab's new flags."""
+
+    ANCHORS = ("local settle = 0\n",
+               "        pending_reseed = RESEED and (idx == 0)   -- poke AFTER load settles (load is async)\n",
+               "    elseif c == CMD_SAVE then\n",
+               "            checkpoint()  -- send loaded-state obs, read next\n",
+               "emu.register_frame_done(function()\n",
+               '    elseif state == "loading" then\n')
+
+    def test_patch_server_lua_stub_and_anchor_checks(self):
+        sw = _import("startwave")
+        stub = "".join(self.ANCHORS)
+        out = sw.patch_server_lua(stub)
+        for needle in ("MAME_RL_START_WAVE", "local function warp_tick", "elseif c == 5 then",
+                       "warp_pending = (START_WAVE ~= nil) and (idx == 0)", 'elseif state == "warp" then'):
+            self.assertIn(needle, out)
+        for a in self.ANCHORS:                       # every original line survives
+            self.assertIn(a, out)
+        with self.assertRaises(RuntimeError):         # an anchor missing
+            sw.patch_server_lua(stub.replace(self.ANCHORS[2], ""))
+        with self.assertRaises(RuntimeError):         # an anchor twice
+            sw.patch_server_lua(stub + self.ANCHORS[0])
+
+    def test_patch_applies_to_the_real_server_when_present(self):
+        sw = _import("startwave")
+        lp = _import("labpaths")
+        real = lp.RL / "mame_gym" / "robotron_server.lua"
+        if not real.exists():
+            self.skipTest("MAME gym not on this host")
+        with tempfile.TemporaryDirectory() as td:
+            dest = sw.write_patched_server(real, Path(td) / "x.lua")
+            self.assertIn("warp_tick", Path(dest).read_text())
+
+    def test_start_env(self):
+        sw = _import("startwave")
+        self.assertEqual(sw.start_env(0, 5), {})
+        self.assertEqual(sw.start_env(9), {"MAME_RL_START_WAVE": "9"})
+        self.assertEqual(sw.start_env(19, 4), {"MAME_RL_START_WAVE": "19", "MAME_RL_START_MEN": "4"})
+
+    def test_completed_games_relaxed_keeps_short_zero_score_episodes(self):
+        ana = _import("analyze_collision_mame")
+        line = "[lab] game 1/1: maxW  19  score      0  deaths  2  steps    60  (1s/game)"
+        v, r = ana.completed_games(line, "p_a", "40000")
+        self.assertEqual((v, len(r)), ({}, 1))
+        v, r = ana.completed_games(line, "p_a", "40000", relaxed=True)
+        self.assertEqual((len(v), r), (1, {}))
+        bad = "[lab] game 1/1: maxW  19  score     13  deaths  2  steps    60  (1s/game)"
+        self.assertEqual(len(ana.completed_games(bad, "p_a", "40000", relaxed=True)[1]), 1)
+
+    def test_run_ab_flag_checks(self):
+        ra = _import("run_ab")
+        saved = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)
+        self.addCleanup(lambda: (signal.signal(signal.SIGTERM, saved[0]), signal.signal(signal.SIGINT, saved[1])))
+        for argv in (["--start-lives", "3"], ["--lab", "legacy", "--start-wave", "9"], ["--lab", "legacy", "--max-waves", "1"]):
+            with tempfile.TemporaryDirectory() as td, mock.patch.object(sys, "argv", ["run_ab", "--out-root", td] + argv), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as cm:
+                ra.main()
+            self.assertEqual(cm.exception.code, 2, argv)
+
+    def _write_episode(self, out, prefix, arm, port, trial, rows, deaths):
+        stem = out / f"{prefix}_{arm}_{port}"
+        stem.with_suffix(".jsonl").write_text("".join(json.dumps(dict(game=f"{prefix}_{arm}-{port}-0", **r)) + "\n" for r in rows))
+        wl = [dict(kind="death", game="g", wave=r["wave"], x=1, y=1, wall_d=1, wall="L", corner=False, dwell=0,
+                   near=[[k, 10.0]], step=1) for r, k in deaths]
+        wl.append(dict(kind="game", game="g", waves={str(r["wave"]): [r["ticks"] - 10, 0] for r in rows}))
+        Path(str(stem) + ".jsonl.walllog").write_text("".join(json.dumps(x) + "\n" for x in wl))
+        return dict(arm=arm, trial=trial, port=port, valid=True)
+
+    def test_wave_stats_per_wave_and_paired(self):
+        wsx = _import("wave_stats")
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td)
+            (out / "manifest.json").write_text(json.dumps(dict(names=["a", "b"], prefix="p", port_base=100)))
+            eps = []
+            for t in range(10):
+                # arm a: dies twice on wave 9 on even trials (not cleared), once + cleared otherwise
+                ra = dict(wave=9, deaths=2 if t % 2 == 0 else 1, cleared=t % 2 == 1, ticks=150, rescues=0, score=0)
+                kil = [(ra, "Grunt"), (ra, "Grunt" if t % 4 else "Hulk")][: ra["deaths"]]
+                eps.append(self._write_episode(out, "p", "a", 100 + t, t, [ra], kil))
+                rb = dict(wave=9, deaths=1, cleared=True, ticks=300, rescues=0, score=0)
+                eps.append(self._write_episode(out, "p", "b", 2100 + t, t, [rb], [(rb, "Spark")]))
+            eps.append(dict(arm="a", trial=99, port=199, valid=False))
+            (out / "episodes.jsonl").write_text("".join(json.dumps(e) + "\n" for e in eps))
+            names, arms = wsx.load_arms(out)
+            self.assertEqual((names, len(arms["a"]), len(arms["b"])), (["a", "b"], 10, 10))
+            ra = wsx.wave_rows(arms["a"], 200)[9]
+            self.assertEqual((ra["games"], ra["deaths_total"]), (10, 15))
+            self.assertAlmostEqual(ra["deaths_per_game"], 1.5)
+            self.assertTrue(ra["ci95"][0] < 1.5 < ra["ci95"][1])
+            self.assertAlmostEqual(ra["cleared"], 0.5)
+            self.assertAlmostEqual(ra["mean_seconds"], 150 / 15.0)
+            self.assertEqual(ra["killers"][0][0], "Grunt")
+            pr = wsx.paired(arms["a"], arms["b"], 200)[9]
+            self.assertEqual(pr["n"], 10)
+            self.assertAlmostEqual(pr["diff"], 0.5)
+            buf = io.StringIO()
+            js = out / "o.json"
+            with mock.patch.object(sys, "argv", ["wave_stats", str(out), "--boot", "100", "--json", str(js),
+                                                 "--waves", "9"]), contextlib.redirect_stdout(buf):
+                wsx.main()
+            self.assertIn("paired a - b", buf.getvalue())
+            self.assertEqual(json.loads(js.read_text())["arms"]["a"]["waves"]["9"]["games"], 10)
+        self.assertTrue(all(x != x for x in wsx.boot_mean_ci([])))
+        self.assertEqual(wsx.boot_mean_ci([3, 3, 3], 50), (3.0, 3.0, 3.0))
+
+    def test_wavestate_compare_flags_a_differing_difficulty_cell(self):
+        wc = _import("wavestate_compare")
+        def rec(kind, grunt_delay, lives=2):
+            b = bytearray(0x8E)
+            b[0xBDEE - 0xBDE4] = grunt_delay
+            b[0xBDFA - 0xBDE4] = 60                         # grunts
+            b[0xBDEC - 0xBDE4] = lives
+            return dict(game="g", kind=kind, wave=9, lives=lives, step=0, block=bytes(b).hex(), cmos="", ents={"Grunt": 60})
+        with tempfile.TemporaryDirectory() as td:
+            nat, pok = Path(td) / "n", Path(td) / "p"
+            nat.mkdir(); pok.mkdir()
+            (nat / "a.wavestate").write_text(json.dumps(rec("transition", 15, 3)) + "\n" + json.dumps(rec("play", 15)) + "\n")
+            (pok / "a.wavestate").write_text(json.dumps(rec("start", 15, 2)) + "\n" + json.dumps(rec("play", 15)) + "\n")
+            with mock.patch.object(sys, "argv", ["x", "--natural", str(nat), "--poked", str(pok), "--wave", "9"]), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(wc.main(), 0)              # lives differ (history), counts identical
+            (pok / "a.wavestate").write_text(json.dumps(rec("start", 12, 2)) + "\n" + json.dumps(rec("play", 15)) + "\n")
+            with mock.patch.object(sys, "argv", ["x", "--natural", str(nat), "--poked", str(pok), "--wave", "9"]), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(wc.main(), 1)
+
+
 class LabPathsTest(unittest.TestCase):
     def test_env_overrides(self):
         lp = _import("labpaths")
