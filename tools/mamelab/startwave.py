@@ -34,7 +34,25 @@ local START_WAVE = tonumber(os.getenv("MAME_RL_START_WAVE"))
 local START_MEN  = tonumber(os.getenv("MAME_RL_START_MEN"))     -- $BDEC value to poke (nil = leave)
 local WARP_SETTLE_FRAMES = 20     -- frames of uninterrupted play on wave 1 before the poke
 local WARP_TIMEOUT_FRAMES = 1800  -- 30 s of game time; give up and reply anyway (python rejects)
+local START_PHASE = (os.getenv("MAME_RL_START_PHASE") ~= "0")   -- randomise the next-free-man threshold (see below)
 local warp_pending, warp_f, warp_stable, warp_poked = false, 0, 0, false
+
+local function bcd_read(a, n)      -- n bytes of packed BCD, big endian -> integer
+    local v = 0
+    for i = 0, n - 1 do
+        local b = mem:read_u8(a + i)
+        v = v * 100 + (b >> 4) * 10 + (b & 15)
+    end
+    return v
+end
+
+local function bcd_write(a, n, v)
+    for i = n - 1, 0, -1 do
+        local d = v % 100
+        v = (v - d) // 100
+        mem:write_u8(a + i, (d // 10) * 16 + d % 10)
+    end
+end
 '''
 
 _WARP_FUNCS = '''-- ---- lab patch: warp state machine (runs one step per frame while state == "warp") -----
@@ -54,6 +72,13 @@ local function warp_tick()
             -- remain: it does INC $BDED, then JSR $2B7C (the ROM's per-wave table lookup).
             mem:write_u8(0xBDED, START_WAVE - 1)
             if START_MEN then mem:write_u8(0xBDEC, START_MEN) end
+            if START_PHASE then
+                -- extra men come every 25,000 points ($BDE8-$BDEB = score needed for the next one, 4 BCD bytes).
+                -- A natural game reaches wave N with a score at a random place between two thresholds; here the
+                -- score is about 0, so put the next threshold a random 25..25,000 points (multiples of 25) ahead.
+                rng_seed = (rng_seed * 1103515245 + 12345) % 2147483648
+                bcd_write(0xBDE8, 4, bcd_read(0xBDE4, 4) + (math.floor(rng_seed / 128) % 1000 + 1) * 25)
+            end
             for _, a in ipairs({0xBE68, 0xBE6E, 0xBE6F, 0xBE70, 0xBE71, 0x00ED}) do
                 mem:write_u8(a, 0)
             end
