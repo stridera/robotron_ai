@@ -239,6 +239,15 @@ class StartWaveTest(unittest.TestCase):
                 ra.main()
             self.assertEqual(cm.exception.code, 2, argv)
 
+    def test_lives_for_trial_is_deterministic_and_follows_the_weights(self):
+        ra = _import("run_ab")
+        dist = {"1": 30, "2": 51, "4": 71}
+        draws = [ra.lives_for_trial(dist, 20261203, t) for t in range(3000)]
+        self.assertEqual(draws, [ra.lives_for_trial(dist, 20261203, t) for t in range(3000)])   # same trial, same lives
+        self.assertEqual(set(draws), {1, 2, 4})
+        self.assertAlmostEqual(draws.count(4) / 3000, 71 / 152, delta=0.03)
+        self.assertNotEqual(draws, [ra.lives_for_trial(dist, 20261204, t) for t in range(3000)])
+
     def _write_episode(self, out, prefix, arm, port, trial, rows, deaths):
         stem = out / f"{prefix}_{arm}_{port}"
         stem.with_suffix(".jsonl").write_text("".join(json.dumps(dict(game=f"{prefix}_{arm}-{port}-0", **r)) + "\n" for r in rows))

@@ -102,7 +102,11 @@ def values(recs, lo, hi):
     return cells
 
 
+SOFT = {0xBE6A, 0xBE6B, 0xBE6C}     # family counters: a human can already be dead on the first in-play tick
+
+
 def compare_cells(label, ca, cb, na, nb):
+    """Value sets per cell. A SOFT cell (family counter) only counts as a difference when the largest value differs."""
     bad, hist = [], []
     print(f"  {label}")
     for a in sorted(ca):
@@ -110,8 +114,10 @@ def compare_cells(label, ca, cb, na, nb):
         nm = name_of(a)
         hs = any(a in rg for rg in HISTORY.values())
         if sa != sb:
-            (hist if hs else bad).append(a)
-            print(f"    DIFF {nm:>16} ${a:04X}: natural {dict(sorted(ca[a].items()))} poked {dict(sorted(cb[a].items()))}")
+            soft = a in SOFT and max(sa) == max(sb)
+            if not soft:
+                (hist if hs else bad).append(a)
+            print(f"    {'soft' if soft else 'DIFF'} {nm:>16} ${a:04X}: natural {dict(sorted(ca[a].items()))} poked {dict(sorted(cb[a].items()))}")
     if not bad and not hist:
         print(f"    all {len(ca)} cells identical (value sets over {na} natural / {nb} poked samples)")
     return bad, hist
@@ -124,18 +130,22 @@ def main():
     ap.add_argument("--wave", type=int, required=True)
     ap.add_argument("--asm", type=Path, help="robomame.asm (the ROM disassembly) for the table check")
     ap.add_argument("--min-lives", type=int, default=2,
-                    help="keep natural samples whose header lives while playing the wave is >= this")
+                    help="keep samples (natural and poked) whose header lives while playing the wave is >= this")
+    ap.add_argument("--max-lives", type=int, default=99, help="... and <= this")
     a = ap.parse_args()
     nat, pok = load(a.natural, a.wave), load(a.poked, a.wave)
     # natural: the wave-change ("transition") dump; poked: the "start" dump taken when the warp replies
     n_tr, p_tr = nat["transition"], pok["start"]
     n_pl, p_pl = nat["play"], pok["play"]
-    keep = {r["game"] for r in n_pl if r["lives"] >= a.min_lives}
-    allg = len({r["game"] for r in n_pl})
-    n_tr, n_pl = [r for r in n_tr if r["game"] in keep], [r for r in n_pl if r["game"] in keep]
-    print(f"natural samples kept with lives >= {a.min_lives}: {len(keep)} of {allg} games that played the wave")
-    print("  natural lives while playing the wave:", dict(sorted(Counter(r['lives'] for r in nat['play']).items())))
-    print("  poked lives while playing the wave:  ", dict(sorted(Counter(r['lives'] for r in pok['play']).items())))
+    print("natural lives while playing the wave:", dict(sorted(Counter(r['lives'] for r in n_pl).items())))
+    print("poked lives while playing the wave:   ", dict(sorted(Counter(r['lives'] for r in p_pl).items())))
+
+    def strat(tr, pl):
+        keep = {r["game"] for r in pl if a.min_lives <= r["lives"] <= a.max_lives}
+        return [r for r in tr if r["game"] in keep], [r for r in pl if r["game"] in keep]
+    n_tr, n_pl = strat(n_tr, n_pl)
+    p_tr, p_pl = strat(p_tr, p_pl)
+    print(f"kept with {a.min_lives} <= lives <= {a.max_lives}: natural {len(n_pl)}, poked {len(p_pl)}")
     print(f"wave {a.wave}: natural {len(n_tr)} transition / {len(n_pl)} play dumps; "
           f"poked {len(p_tr)} start / {len(p_pl)} play dumps")
     if not (n_tr and p_tr and n_pl and p_pl):
