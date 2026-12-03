@@ -187,3 +187,17 @@ N=48/arm gives NET CI half-width ~0.08, wave CI half-width ~1.5-3. N=300/arm: NE
   and to the Nov 13 base arm for every trial (wave, score, deaths, steps), so that 300-game base was reused for the
   whole Nov 26-27 screen (`results/nov26/act8_s1/<arm>/w1`).
 
+
+## Save-a-grunt v2 counters (2026-12-03)
+
+`FSM_SPARE_GRUNT=1` (engine/spare_grunt.py, knobs `FSM_SPARE_START/_MAX_S/_PROT_S/_DANGER_R/_SPEED/_AVOID_R`) writes into the same
+`save_stats` dict, so the "save mode" block of `ab_stats.py` works unchanged (protect/hold share of ticks, entries, ends,
+`holdend_*`). Extra counters (read them with a sum over the walllog `kind: "save"` records, e.g.
+`results/dec03/savegrunt/diagsum.py DIR`): `sp_picks`, `sp_waves_engaged`, `sp_laneblock` (a shot was refused because its lane
+passed the grunt), `sp_grunt_lost`, `sp_grunt_gap_N` (grunt unseen N ticks then found again), `sp_holdlen_*`, `sp_spd_{a,b,c}_NN`
+(windowed grunt speed histogram by age), `sp_touch_m{0,1,2}` (a civilian vanished beside the player, by save mode: a rescue
+proxy), `sp_hold_civ_start`, `death_mode{0,1,2}` (save mode at the last decision before a death; hook `brain.note_death()` called
+from `mame_lab_pkg.py`), `death_after_<reason>` (death within 20 ticks of a release), `death_spare_wave`.
+`FSM_SPARE_LOG=/path/prefix` writes one JSON line per lost grunt (last 16 ticks of context) to `prefix.<pid>`.
+Old-knob diagnostics: `FSM_SAVE_DIAG=1` adds `dg_*` counters to `FSM_SAVE_GRUNT` (dropouts, identity switches, lanes through the
+protected grunt by fire path). Sanity: `FSM_SPARE_GRUNT=1 FSM_SPARE_START=0` never spares and is bit-identical to base.
