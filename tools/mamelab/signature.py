@@ -135,10 +135,13 @@ def analyse(directory, arm, horizon):
             f["died10"] = bool(dd is not None and len(seg) <= horizon)
             f["n"] = len(seg)
             f["game"] = port
+            f["trial"] = valid[port]["trial"]
             (start if i == 0 else resp).append(f)
             if dd is not None:
                 df = death_features(seg, dd)
                 df["i"], df["t"] = i, len(seg) / 15.0
+                df["trial"] = f["trial"]
+                df["mode"] = seg[-1][10] if len(seg[-1]) > 10 else 0
                 deaths.append(df)
     return start, resp, deaths
 
