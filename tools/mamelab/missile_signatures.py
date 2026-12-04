@@ -68,7 +68,8 @@ def analyse(files):
     R = dict(episodes=0, deaths=0, missile_deaths=0, vis_at_hit=[], stall_fatal=[0, 0], wall_deaths=0,
              enc=[[0, 0], [0, 0]], enc_all=[0, 0],            # [stalled|moving][lethal count, encounters]
              lane_ticks=0, lane_fired=0, fatal_lane_ticks=0, fatal_lane_fired=0, shots=0, shots_empty=0, ticks=0,
-             all_ticks=0, swarm_ticks=0)
+             all_ticks=0, swarm_ticks=0,
+             tk=[[0, 0], [0, 0]])                              # per tick with a missile within 60 px: [stalled|moving][death within 3 ticks, ticks]
     for f in files:
         ticks, deaths = load_episodes(f)
         R["episodes"] += 1
@@ -128,6 +129,13 @@ def analyse(files):
                 i = j + 1
             else:
                 i += 1
+        for k, t in enumerate(ticks):                     # per-tick hazard by stall status measured at the same tick
+            if any(d <= ENC_R for d, _, _ in info[k]):
+                dd = disp(ticks, k)
+                if dd is not None:
+                    c = R["tk"][0 if dd < STALL_PX else 1]
+                    c[1] += 1
+                    c[0] += any(0 <= ticks[m]["s"] - t["s"] <= 3 for m in mdeath_ticks)
         # per-tick fire statistics
         for k, t in enumerate(ticks):
             R["all_ticks"] += 1
@@ -164,6 +172,9 @@ def report(name, R, waves_per_ep=1):
     (sl, sn), (ml, mn) = R["enc"]
     out.append(f"  encounter lethality (missile within {ENC_R:.0f} px): stalled {pct(sl, sn)} (n {sn}) vs moving {pct(ml, mn)} (n {mn}); "
                f"console 25.5% vs 8.8%; share of encounters that start stalled {pct(sn, sn + mn)}")
+    (sl, sn), (ml, mn) = R["tk"]
+    out.append(f"  per-tick hazard with a missile within {ENC_R:.0f} px (missile death within 3 ticks): stalled {pct(sl, sn)} (n {sn}) vs moving {pct(ml, mn)} (n {mn}); "
+               f"share of such ticks stalled {pct(sn, sn + mn)}")
     out.append(f"  on-lane missile within {NEAR_FIRE:.0f} px: lane fired on {pct(R['lane_fired'], R['lane_ticks'])} of {R['lane_ticks']} ticks "
                f"(console 38%); last 9 ticks before a missile death {pct(R['fatal_lane_fired'], R['fatal_lane_ticks'])} of {R['fatal_lane_ticks']} (console 34%)")
     out.append(f"  shots meeting nothing: {pct(R['shots_empty'], R['shots'])} (console 55%); swarm (>=3 missiles) ticks {pct(R['swarm_ticks'], R['all_ticks'])}; "
