@@ -1,4 +1,4 @@
-# Robotron 2084 bot — state of play (updated 2026-09-24)
+# Robotron 2084 bot — state of play (updated 2026-12-04)
 
 A single-page orientation for anyone (or any fresh context) picking this up.
 Facts only; every number below comes from a logged run. The complete history of
@@ -6,6 +6,83 @@ every attempt since March 2026, written for non-engineers, is
 [WHAT_WE_TRIED.md](WHAT_WE_TRIED.md). This file is self-contained: it no longer
 depends on Claude's project-memory notes (their content is folded into the two
 docs; see section 8).
+
+## 00. 2026-12-04: where things stand after round 23
+
+This section is current; sections 0a and below are dated history and keep their dates. The experiment-by-experiment record of
+this round is in [WHAT_WE_TRIED.md](WHAT_WE_TRIED.md), "The Dec 3-4 round"; the operator's instructions are in
+[docs/ROUND23_NOTE_TO_ERIC.md](docs/ROUND23_NOTE_TO_ERIC.md).
+
+**Status.** The console sits at a mean wave of about 41.7 and NET about -0.057 per wave (it buys about one life a wave and loses
+slightly more than one). The hardware latency budget is spent (rounds 15-20, below). Since November every planner or targeting knob screened
+in the MAME lab has lost or tied, except two that are real but small: gated swarm evasion (NET-neutral in the lab) and the tick-scale fix
+(a bug fix whose value can only be measured on the console). The build is `main` c61e0d3 plus four merged lab branches (start-wave tooling, grunt-opening knobs,
+missile knobs with the tick-scale fixes, spare-a-grunt v2): 356 tests pass, the golden-hash file is unchanged, the knob registry went from 49 to 90
+knobs, and with every new knob off the lab is identical to the stored arms (20 of 20 natural games, 20 of 20 start-wave episodes).
+
+**Console baseline.**
+
+| batch | games | mean wave | best | NET |
+|---|---|---|---|---|
+| Nov 12 (earlier build) | 60 | 42.0 | 80 | -0.056 |
+| `base4`, Nov 27 + Nov 28 (build c61e0d3, no knobs, 20 games each: 42.2 and 40.5) | 40 | 41.4 | 79 | -0.057 (deaths/wave 1.072) |
+| current defaults, all | 100 | 41.7 (95% 39.2-44.3) | 80 | -0.054 to -0.060 in each of the five sessions |
+
+The Nov 12 and `base4` means differ by -0.6 waves (p = 0.82), the rig health fields (capture rate, score reading, response time) are the same: no drift, and the
+build with the new knobs off plays like the old one. A 20-game session's mean wave moves between 40.5 and 43.1; its NET hardly moves. 40 against 60 games
+resolves about 0.01 NET but only about 7 waves, so **console comparisons are judged on NET** from now on, not on the mean wave. Data arrives through Box
+(`robotron-box-pull`, files land in `~/robotron_box/`; Strider triggers pulls, there is no timer); the analysis is in `~/robotron_box/analysis_base4/`.
+
+**Where the lives go** (100 console games, waves 11+; per-wave deaths are reconstructed because the lives display caps at 8 icons, 38% of waves interpolated; HUD-only counts agree):
+
+| waves | deaths/wave | NET per wave | notes |
+|---|---|---|---|
+| ending in 9 (grunt swarms, 70-80 grunts, no electrodes) | **1.81** | **-0.89** | grunts 64% of deaths; 29 of 100 games end on one; 79% of starts lose a life within 10 s (57% on wave 9, 83-92% on 19+), 92% of those at the centre, about 7 reversals/s, net displacement 22-33% of path length |
+| brain waves (ending in 0 or 5) | 1.45-1.59 | +0.27 to +0.36 | cruise missiles 53% of deaths; about 10 rescues a wave pay for it |
+| all other waves | about 1.1 | about -0.26 | |
+
+Bringing the waves ending in 9 to the other digits' NET would return about 215 lives per 100 games (about +0.05 NET): a static upper bound.
+
+**Closed this round (all default OFF in the code; numbers in WHAT_WE_TRIED.md).**
+
+| idea | result |
+|---|---|
+| `FSM_BREAKOUT` (commit to the least blocked corridor on a swarm) | 0.31 to 0.99 MORE deaths per wave |
+| `VSEARCH_ANTI_DITHER` | flat (+0.04 / +0.06 fewer deaths) |
+| ungated `FSM_SWARM_EVADE` | saves 0.24-0.34 deaths/wave on W19/29/39 but natural-game NET -0.018 [-0.042, +0.007] (acts on 14% of ticks) |
+| spare-a-grunt v2 (`FSM_SPARE_*`, `engine/spare_grunt.py`) | NET -0.014 [-0.039, +0.009] (danger 90 px, start 3), -0.018 [-0.042, +0.005] (start 2), -0.040 [-0.064, -0.016] (45 px); holds in 6-10% of waves, about 0.65 rescues each, at most about +0.01 NET |
+| missile knobs (`FSM_MISSILE_LANE_R` and friends, `FSM_MISSILE_FIRE_R`, `FSM_MISSILE_STALL`, `VSEARCH_W_MISSILE`, `VSEARCH_MISSILE_STRAIGHT`) | 15 mini-screen arms all worse on W30; full screens: lane 160 + empty-only economy -0.03 to -0.19 per episode (W35 significant), missile weight 1.2 -0.04 to +0.09, none significant; missile deaths stay about 1.0 per episode while the override takes shots from grunts and progs |
+| Nov 13 and Nov 26 screens (walls, fallback aim, spark sidestep, enforcer hunt, sphereoid fire, save-a-grunt v1) | 7 arms on Nov 13 and 12 on Nov 26, none better than base (section 5g) |
+
+**Real but small: gated swarm evasion, setting G2** = `FSM_SWARM_EVADE=4 FSM_SWARM_EVADE_R=150 FSM_SWARM_EVADE_MODE=1 FSM_SWARM_EVADE_H=8 FSM_SWARM_EVADE_WAVE_NG=50`
+(acts only on a wave whose grunt count peaked at 50+; bit-identical to base on W23 and W30). On confirmation seeds (ACT 4) it saves +0.19 / +0.26 / +0.35 deaths per wave on W19 / W29 / W39
+(all intervals exclude zero; economy +0.09 / +0.16 / +0.29). Whole games: ACT 8, 300 games, NET -0.004 [-0.023, +0.016]; ACT 4, 746 paired games, NET -0.0011 [-0.0045, +0.0024],
+deaths per wave -0.0082 [-0.0145, -0.0017], deaths on waves ending in 9 1.703 -> 1.621. The saved lives are paid back in rescues and kills. Default off; a second-priority console arm
+(tag `swarm`) because console games reach W29 and W39 far more often than lab games.
+
+**Current candidate: the tick-scale fix (console test pending).** Tracked velocities are px per decision tick and the planner step is one decision tick, but
+`clearance_planner.py` multiplies threat velocities by `TICK_SCALE` (k about 0.864 on the console) again; the same error is in `_alternate_fire`, the player velocity (divided by k)
+and the laser lead (56 px should be 56 x k). Measured on five console sessions, planner step / real step is 0.84-0.88 for missiles and shells, 0.83-0.86 for sparks and hulks,
+0.79-0.80 for grunts, and the player's real step is 1.06-1.10 x DXY x k. Clamps and horizons are correct. The lab runs at k = 1 and cannot show it, so the error was injected
+(`LAB_THREAT_SCALE_INJECT`, ACT 8, 300 paired natural games): threat x0.864 NET -0.018 [-0.042, +0.006]; x0.75 -0.035 [-0.061, -0.008]; x0.93 -0.033; x1.08 -0.028; fire x0.864 -0.019; both -0.016.
+Estimate of the console gain: about +0.02 NET, weak (no single arm clearly non-zero; the error in the opposite direction costs as much, so the lab base sits on a flat optimum, and the console margins
+were tuned with the error present). Fix knobs, default off: `VSEARCH_THREAT_TICK_FIX=1`, `VSEARCH_FIRE_TICK_FIX=1`, `VSEARCH_PLAYER_STEP_MULT=1.08`; `tests/test_tick_scale_fix.py` pins the behaviour
+at k = 0.864 and the knobs-off identity with c61e0d3. **Next:** two 20-game console sessions tagged `tickfix` with the three knobs, judged on NET against the 100 base games; then the optional `swarm` arm.
+Do not test the two together until each has been judged alone.
+
+**Open ideas, not tried.** (1) An opening for the grunt waves informed by how a person plays them (asked the operator how he opens waves 9, 19 and 29; the bot's two attempts were "run for the gap", worse, and
+"drift to the least blocked side", a little better). (2) Grunt deaths on the deep brain waves (grunts are 12-29% of deaths on W25-W40 in the lab, rising with depth; the missile knobs did not address them).
+(3) The console test of G2 alone, and only after that G2 and the tick fix together.
+
+**Lab capabilities (docs/MAME_LAB.md).**
+- Single-wave episodes: `--start-wave N`, `--start-lives K`, `--start-lives-dist`, `--max-waves K`, `tools/mamelab/wave_stats.py`. The lab pokes the ROM's wave counter so the game builds wave N itself; the
+  RAM block that defines the wave is identical to naturally reached waves 9 and 19, and deaths per wave poked against natural are 1.60 against 1.58 (W9) and 2.11 against 1.91 (W19). Deep waves (W29, W39 and the deep brain waves)
+  can now be tested, in minutes per 300 episodes. The lab can no longer be described as unable to reach deep waves; what it still cannot do is run the console's 57 ms decision tick (k = 1 only), which is why
+  the tick error is injected.
+- Base cells (9 lives, 300 episodes, seed base 20261203), deaths per wave ACT 8 / ACT 4: W9 1.75/1.49, W19 2.64/2.26, W29 3.47/2.95, W39 4.06/3.68, W25 1.90/1.60, W30 2.24/1.81, W35 2.97/2.50, W40 3.06/2.72.
+  ACT 4 tracks the console better (natural ACT 4 lab games average about 19 waves, NET -0.066).
+- The lab ends a game when the header lives reach 0, so a default lab game plays 2 lives, not 3; CMOS difficulty is 3.
+- Instruments: `LAB_TRACE=1` per-tick trace, opening statistics (`signature.py`, `abreport.py`), missile signatures, tick-scale injection (`LAB_THREAT_SCALE_INJECT`, `LAB_FIRE_SCALE_INJECT`), spare-a-grunt counters.
 
 ## 0a. 2026-09-14/15: fire alternation — waves 117, 90 and 198 on real vision
 
@@ -523,8 +600,10 @@ development happens on two test beds:
 - **MAME** (arcade Robotron, WSL): 16 instances, ~250x realtime, memory-perfect
   input degraded by a calibrated defect model ("cal_d10": actuation 4 frames,
   1-frame vision age, 10% dropouts, 2 px noise) that reproduces Xenia's vision
-  numbers in waves 5-25. 144 games in 16 min. Its late band (W25+) does NOT
-  resemble Xenia's and must not be used for late-game questions.
+  numbers in waves 5-25. 144 games in 16 min. Its natural late band (W25+) does NOT
+  resemble Xenia's and must not be used for late-game questions. Since 2026-12-03 the
+  MAME lab can start a one-wave episode at any wave (`--start-wave`); those episodes are
+  compared with the console's per-wave deaths (section 00), not with Xenia.
 
 ## 2. Architecture (production package `robotron_ai/`)
 
@@ -833,7 +912,8 @@ closed, numbers in WHAT_WE_TRIED.md "The wall round" and "The Nov 26 round").** 
 VSEARCH_WALL_LEAST_BAD (-0.025). Nov 26: FSM_FIRE_FALLBACK_AIM 1/2 (-0.010/-0.008), FSM_SPARK_PERP (-0.022),
 FSM_ENF_HUNT 90/140 (-0.032/-0.039), FSM_SPHEROID_FIRE_R 300/450 (-0.028/-0.023), FSM_SAVE_GRUNT 1/2
 (-0.016/-0.028; with FSM_SAVE_MAX_S=6 -0.015; with FSM_SAVE_EXTRA=99 -0.024/-0.037). FSM_SAVE_GRUNT's cap
-(FSM_SAVE_MAX_S, default 12) now counts game ticks, not wall time. Still ON in vision: FSM_FIRE_SKIP_RECEDING=1
+(FSM_SAVE_MAX_S, default 12) now counts game ticks, not wall time. The rebuilt spare-a-grunt (FSM_SPARE_GRUNT, Dec 3) also lost
+(NET -0.014 to -0.040); the Dec 3-4 knobs (grunt-opening, missile, spare-a-grunt v2) are listed in section 00. Still ON in vision: FSM_FIRE_SKIP_RECEDING=1
 and FSM_FIRE_FALLBACK_REACH=250 (2026-11, see ERIC_HANDOFF.md section 4).
 
 **Previously listed as "unverified" — all resolved from the campaign notes on

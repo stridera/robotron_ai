@@ -1,7 +1,7 @@
 # What we already tried: the Robotron bot idea ledger
 
 **For:** anyone with an idea for making the bot play deeper.
-**Covers:** March to November 2026. **Current as of:** 2026-11-27.
+**Covers:** March to December 2026. **Current as of:** 2026-12-04.
 **Engineering version:** [STATE_OF_PLAY.md](STATE_OF_PLAY.md).
 
 This is every change we've tried on the bot since March 2026, what happened when
@@ -41,7 +41,10 @@ measured every one of them, most of them more than once.
 | "Stay away from the walls" | ❌ Worse. Walls are where the bot dies, not why. | [details](#stay-away-from-the-walls) |
 | "Run toward the most open space" | ❌ One of the clearest losses we've measured. | [details](#head-for-the-most-open-space) |
 | "Dodge earlier / give it more room" | ❌ A little extra room (15%) helps and ships. Anything more loses. | [details](#bigger-safety-margins) |
-| "Break out of the grunt swarm at a wave start" | ⚪ Committed breakout lost; steering by the open corridor cuts deaths ~0.25 a wave on grunt waves but costs score (natural-game NET −0.02 to −0.04). Not promoted. | [details](#grunt-openings) |
+| "Break out of the grunt swarm at a wave start" | ⚪ Committed breakout lost (0.3 to 1.0 *more* deaths a wave). Steering by the least blocked corridor on swarm waves only (G2) saves 0.2-0.35 deaths a wave on waves 19/29/39, but whole-game NET is zero in the lab. Default off; a console arm. | [details](#grunt-openings) |
+| "Spare the last grunt so the civilians can be rescued" | ❌ Tried twice (Nov 26, and rebuilt Dec 3). The chance comes up in 6-10% of waves; NET −0.014 to −0.040. | [details](#spare-a-grunt-v2) |
+| "Shoot the cruise missile that is lined up" | ❌ Three approaches, 15 mini-screen arms. The shots come out of the shots at grunts and progs. | [details](#dec03-missile-round) |
+| "Fix the planner's tick scale" | ⚪ A real unit error on the console only; fix built, default off, about +0.02 NET expected. Waiting for a console test. | [details](#tick-scale-error) |
 | "Don't let it get cornered" | ❌ Tried 3 ways. Worse early, no effect late. | [details](#keep-an-escape-route-open) |
 | "Handle hulks better" | ✅ One fix ships (steer around them, +1.26 waves). Two others lost. | [details](#hulk-handling) |
 | "Rescue more civilians for more points" | ❌ Not possible. A bot with *perfect* information rescues the same number. | [details](#rescue-more-civilians) |
@@ -50,7 +53,7 @@ measured every one of them, most of them more than once.
 | "Make it plan further ahead" | ❌ Every longer look-ahead we tried lost. | [details](#look-further-ahead) |
 | "Use AI / machine learning instead" | ❌ About 20 variants in June. None beat the hand-written rules. | [details](#learned-policies-rl-and-imitation) |
 | "Let evolution tune it" | ✅ Built the W100 champion on perfect input. ❌ On video, noise swamps it. | [details](#evolve-the-constants) |
-| "Practice the late waves by starting at wave 24" | ❌ Not possible. The memory address is only a display copy. | [details](#start-deep-to-practice-late-waves) |
+| "Practice the late waves by starting at wave 24" | ❌ Not possible on the Xbox: the memory address is only a display copy. ✅ Possible in the MAME lab since Dec 3 (the ROM's own wave counter). | [details](#start-wave-lab) |
 
 ---
 
@@ -72,6 +75,9 @@ earlier version, so it helps to know the eras.
 | Sep 15 2026 | Console round 15 with fire alternation and the new per-decision recorder | Waves 9–22, mean 17.5 (was 12). The recorder found the console's loop is 3–4 decisions late where the emulator's is 2, and the bot had been predicting its own position a tick short. | First measured explanation of the console gap. Round 16 corrects the prediction. |
 | Sep 14–15 2026 | **Fire alternation**: switch the fire stick between two targets every tick, because the game fires 2 frames after a change and only every 8 while held | **W117, W90 and W198 on video** (previous record W60); deaths per wave down 25–35% at every stage of a one-night confirmation ladder | Found in the game's own code, not by tuning. Shipped on by default. |
 | Sep 2026 | Delay work: fresher frames and aiming ahead | **mean ≈ 31, records W58 / W60** | The ceiling for this design at this delay ([§5](#5-four-things-we-measured-that-constrain-every-new-idea)) |
+| Sep 22–24 2026 | Console rounds 18–20: direct-wired pad, Magewell low-latency capture | mean 29.8, then 38.1 and 40.5; record W64 | The hardware latency budget is spent. The console sits at break-even (about 1.07 deaths per wave against about 1.02 lives bought). |
+| Nov 2026 | Knob screens in the MAME lab (walls, the Nov 26 round) | twelve arms, none better than base | A hand-tuned bot at a local optimum. Console base batch of 60 games: mean 42.0. |
+| Dec 3–4 2026 | Console baseline of 100 games, the wave-number finding, single-wave lab episodes, four more rounds of knobs ([the Dec 3-4 round](#the-dec-3-4-round-console-round-23-and-the-lab-work-behind-it)) | console mean 41.7, NET −0.054 to −0.060; waves ending in 9 cost 1.81 deaths each | Swarm evasion and the tick fix are real but small; everything else lost. Next: a console test of the tick fix. |
 
 **There are three versions of the same bot, and the difference matters:**
 
@@ -134,6 +140,273 @@ This catches two things "it felt better" doesn't:
 
 **Click any row to expand it.** Inside each one, a *"likely why"* is our reading
 of a result, and a plain *"why"* is something we measured directly.
+
+### The Dec 3-4 round (console round 23 and the lab work behind it)
+
+This is one round of work, written up as one group. On November 27 and 28 Eric ran two 20-game baseline sessions
+(`base4`) on the console, with the current build (`c61e0d3`) and no knobs. With 100 console games on the current
+defaults we could for the first time split the deaths by wave number, and that showed where the lives go: the
+grunt-swarm waves (9, 19, 29, 39 ...). On December 3 four lab branches went after that finding and two other open
+questions (the last grunt, cruise missiles), and a unit error in the planner turned up on the way. The entries
+below are in the order the work was done. What it adds up to: two lab arms are real but small (swarm evasion,
+the tick fix), the rest lost, and the next step is a console test of the tick fix
+([§6](#6-whats-still-open); the operator's instructions are in `docs/ROUND23_NOTE_TO_ERIC.md`).
+
+| Entry | Verdict |
+|---|---|
+| [Console baseline, five sessions](#console-baseline-dec) | ⚪ the Nov 12 result again; judge by NET from now on |
+| [Where the lives go: waves ending in 9](#wave-number-finding) | a finding: 1.81 deaths per grunt-swarm wave |
+| [The lab can start at any wave](#start-wave-lab) | ✅ tooling, checked against natural games |
+| [Surviving the grunt-swarm opening](#grunt-openings) | ⚪ breakout lost, anti-dither flat, gated swarm evasion real but NET-neutral |
+| [Spare the last grunt, rebuilt](#spare-a-grunt-v2) | ❌ closed |
+| [Cruise-missile knobs](#dec03-missile-round) | ❌ all lost |
+| [The tick-scale error](#tick-scale-error) | ⚪ fix built, default off, to be tested on the console (about +0.02 NET expected) |
+
+<details>
+<summary><a id="console-baseline-dec"></a>⚪ <b>Console baseline, five sessions</b>: mean wave 41.7 over 100 games; NET is the number to judge by</summary>
+
+**What was run.** Two `base4` sessions (Nov 27 and Nov 28), build `c61e0d3`, no knobs, 20 games each, Eric's rig
+(Magewell low-latency capture, direct-wired pad).
+
+| batch | games | mean wave | best | deaths/wave | NET |
+|---|---|---|---|---|---|
+| `base4`, Nov 27 | 20 | 42.2 | 71 | n/a | n/a |
+| `base4`, Nov 28 | 20 | 40.5 | 79 | n/a | n/a |
+| `base4`, both | 40 | 41.4 | 79 | 1.072 | −0.057 |
+| Nov 12 batch (the earlier build) | 60 | 42.0 | 80 | n/a | −0.056 |
+| all, current defaults | 100 | 41.7 (95% 39.2-44.3) | 80 | n/a | n/a |
+
+**Result.** The two builds play the same: the difference is −0.6 waves (p = 0.82), and the rig health fields
+(capture rate, score reading, response time) are the same in both batches, so the rig did not drift.
+
+**What it settles about measuring.** The mean wave of a 20-game session moves between 40.5 and 43.1 on one build.
+NET (lives bought minus lives lost per wave) hardly moves: it is −0.054 to −0.060 in all five sessions. 40 against 60 games
+resolves a difference of about 0.01 NET but only about 7 waves. **So console comparisons are judged on NET from now on**, not on the mean wave.
+
+**Data.** Eric now uploads through Box. `robotron-box-pull` copies the sessions to `~/robotron_box/`; the analysis is in
+`~/robotron_box/analysis_base4/`.
+
+</details>
+
+<details>
+<summary><a id="wave-number-finding"></a><b>Where the lives go: waves ending in 9 are grunt swarms</b>: 1.81 deaths per wave and NET −0.89</summary>
+
+**The finding.** On the 100 console games, from wave 11 on, deaths per wave fall into three groups by the last digit of the wave number.
+
+| waves | what is on the field | deaths/wave | NET per wave | what kills |
+|---|---|---|---|---|
+| ending in 9 (9, 19, 29, 39 ...) | grunt swarm: 70-80 grunts, no electrodes | **1.81** | **−0.89** | grunts 64% of deaths |
+| brain waves (ending in 0 or 5) | brains, progs, cruise missiles | 1.45-1.59 | **+0.27 to +0.36** (about 10 rescues a wave) | cruise missiles 53% |
+| all other waves | | about 1.1 | about −0.26 | |
+
+29 of the 100 games ended on a wave ending in 9. On those waves 79% of wave starts lose a life within 10 seconds (57% on wave 9,
+83-92% on wave 19 and later), 92% of those deaths in the centre of the screen, with about 7 reversals per second and a net displacement
+of 22-33% of the path length: the bot dithers in the middle while the ring closes.
+
+**How the per-wave deaths were counted.** The lives display shows at most 8 icons, so the deaths per wave had to be reconstructed; 38% of waves were interpolated. Counts from the HUD alone show the same pattern.
+
+**Size of the prize.** Bringing the waves ending in 9 to the NET of the other digits would return about 215 lives per 100 games, about +0.05 NET.
+That is a static upper bound: it assumes nothing else changes when those waves get easier.
+
+</details>
+
+<details>
+<summary><a id="start-wave-lab"></a>✅ <b>The lab can start at any wave</b>: `--start-wave`, single-wave episodes, checked against natural games</summary>
+
+**Why.** Natural lab games rarely get past wave 20, so waves 29 and 39 and the deep brain waves could not be tested at all. The lab can now
+poke the ROM's wave counter so that the game itself builds wave N (the same arcade code that builds it in a natural game), and play that wave
+with extra lives so that deaths per wave are not cut off. This is not the Xbox "start at wave 24" idea in [test-bed dead ends](#start-deep-to-practice-late-waves):
+that was a display copy of the number on the Xbox; this is the arcade ROM's real counter. The mechanism, the flags and the checks are in `docs/MAME_LAB.md`.
+
+**New tooling.** `--start-wave N`, `--start-lives K`, `--start-lives-dist`, `--max-waves K`, and `wave_stats.py` (per-wave statistics).
+
+**Is a poked wave the real wave?** The RAM block that defines the wave (difficulty variables and object counts) is identical to naturally reached waves 9 and 19.
+Deaths per wave, poked against natural: wave 9 1.60 against 1.58, wave 19 2.11 against 1.91 (ACT 8).
+
+**Base cells** (default bot, no knobs, 9 lives, 300 episodes per cell, seed base 20261203; deaths per wave, ACT 8 / ACT 4):
+
+| wave | 9 | 19 | 29 | 39 | 25 | 30 | 35 | 40 |
+|---|---|---|---|---|---|---|---|---|
+| ACT 8 | 1.75 | 2.64 | 3.47 | 4.06 | 1.90 | 2.24 | 2.97 | 3.06 |
+| ACT 4 | 1.49 | 2.26 | 2.95 | 3.68 | 1.60 | 1.81 | 2.50 | 2.72 |
+
+ACT 4 (4 frames of actuation delay) tracks the console better than ACT 8 on both the wave numbers of natural games and these cells. Both are above the console's
+deaths per wave on these waves (the console numbers are cut off by the lives the bot has left; the lab cells are not).
+
+**Two things found on the way.** The lab ends a game when the header lives reach 0, which is the start of the last life, so a default lab game plays 2 lives, not 3. The CMOS difficulty setting is 3
+("easier than recommended"), which gives waves 5-13 the easier difficulty column unless the player has three or more men; from wave 14 on the normal column is always used. Natural ACT 4 lab games average about 19 waves, NET −0.066.
+
+</details>
+
+<details>
+<summary><a id="grunt-openings"></a>⚪ <b>Surviving the grunt-swarm opening</b>: committed breakout lost, anti-dither flat, gated swarm evasion saves lives but is NET-neutral in the lab</summary>
+
+**The question.** On the console 79% of the starts of grunt-swarm waves end in a death within 10 seconds, 92% of them at the screen centre, and the bot changes heading
+about 12 times a second there (about 7 of them reversals). Can the opening be played better?
+
+**The lab shows the same thing.** From the wave start with 9 lives (`--start-wave`, single-wave episodes) the lab reproduces the console signature: on wave 19, 78% of starts die within 10 seconds,
+6.1 reversals a second, net displacement 77-82 px after 3 s (console 81-119), 83-85% of deaths at the centre. In the lab 91% of ALL deaths on waves 19 and 29 fall in the first 10 s of a life
+(66% in the first 5 s), so the problem is the opening of each life, wave starts and respawns alike.
+
+| Knob (default off) | What it does | Result (ACT 4, 100-episode screens, deaths per wave, positive = fewer with the knob) |
+|---|---|---|
+| `FSM_BREAKOUT` | on a swarm (6+ grunts within 150 px, 5+ octants), commit to the least blocked of 8 corridors (hulks count as walls), fire along it, planner may turn it only ±45 degrees | W19 −0.31, W29 −0.54 (more deaths, so worse). Keeping the commitment after leaving the ring: −0.77 / −0.99; reversals fell to 1 a second and the 3 s displacement tripled, but the bot died running into grunts. With the planner free to turn (`_DEV=4`) it was neutral (0 / +0.04). Overall: **0.31 to 0.99 more deaths per wave** |
+| `VSEARCH_ANTI_DITHER=3` | block reversals while the old heading is safe | +0.04 / +0.06: flat |
+| `FSM_SWARM_EVADE=N` (+`_R`, `_MODE`, `_H`) | with N grunts within R px steer by the least blocked corridor (or by a simulated chase) instead of away from the nearest grunt; no commitment | +0.1 to +0.4 in every variant |
+
+**Ungated swarm evasion.** The first setting, `FSM_SWARM_EVADE=6` with `_R=150` ("F1"), saved 0.24-0.34 deaths per wave on W19 / W29 / W39 on fresh seeds. Over natural games (300, ACT 8,
+paired) it lost: NET −0.018 [−0.042, +0.007], because evasion acted on 14% of all ticks, overrode rescue and hunting, and cut rescues per wave from 7.53 to 7.44 and score per wave from 24.1k to 23.4k.
+A second ungated setting, `=4 _R=150 _MODE=1 _H=8`, was on for 27% of ticks and lost NET −0.041 (rescues 7.09, score 22.1k per wave).
+
+**Gated version.** `FSM_SWARM_EVADE_WAVE_NG=50` lets evasion act only on a wave whose grunt count peaked at 50 or more (swarm waves start with 60-80 grunts, standard waves 35, brain waves 25-30).
+The latch is cleared by `brain.reset(new_wave=True)` and kept across deaths; an optional `FSM_SWARM_EVADE_RELEASE` ends it early. On W23 and W30 the gated bot is
+bit-identical to base, episode by episode (240 of 240). The best setting, called G2 below, is
+`FSM_SWARM_EVADE=4 FSM_SWARM_EVADE_R=150 FSM_SWARM_EVADE_MODE=1 FSM_SWARM_EVADE_H=8 FSM_SWARM_EVADE_WAVE_NG=50`.
+
+| G2 result | W19 | W29 | W39 |
+|---|---|---|---|
+| deaths saved per wave, 300-episode screen | +0.26 | +0.18 | +0.29 |
+| deaths saved per wave, confirmation seeds, ACT 4 (all intervals exclude zero) | +0.19 | +0.26 | +0.35 |
+| lives economy per episode, confirmation seeds | +0.09 | +0.16 | +0.29 |
+
+Wave 9: +0.04. Natural games with G2: ACT 8, 300 games, NET −0.004 [−0.023, +0.016]; ACT 4, 746 paired games, NET −0.0011 [−0.0045, +0.0024], deaths per wave −0.0082 [−0.0145, −0.0017],
+deaths on waves ending in 9 from 1.703 to 1.621 (−0.08 [−0.16, −0.01]), evasion on 7% of ticks.
+
+**Verdict.** A real reduction in grunt-wave deaths, NET-neutral in the lab: the saved lives are paid back in rescues and kills given up while steering. G2 stays in the code, default off.
+It is offered to the console as a second-priority arm (tag `swarm`), because console games reach waves 29 and 39 much more often than lab games do, and that is where G2 helps most.
+It has not been tested together with the tick fix, and should not be until each has been judged alone. Numbers: `results/dec03/gruntopen/PROGRESS.md`.
+
+</details>
+
+<details>
+<summary><a id="spare-a-grunt-v2"></a>❌ <b>Spare the last grunt, rebuilt</b>: the new state machine holds and walks the family, and still loses (NET −0.014 to −0.040)</summary>
+
+**The old knob was not a fair test.** The Nov 26 screen ([above in the Nov 26 round](#nov26-round)) found `FSM_SAVE_GRUNT` active on 2% of ticks and in the hold stage (the gun released)
+on 0.31% of ticks, for a mean of 2.7 ticks. A diagnosis on 60 instrumented games found why:
+
+- the spared grunt or the last civilian was missing from the detections on about 12% / 10% of ticks, and the old code ended the stay on any single miss;
+- with early protect the "farthest grunt" identity flipped on 28% of protect ticks;
+- a shot lane passed the protected grunt on 4.7% of protect ticks (FSM shot 5.6%, move-direction fallback 3.6%, fire alternation 3.3%, planned fire 8%);
+- no grunt survived while enemies and civilians remained in 79% of waves, and hold was reached in 9% of them.
+
+**The rebuild** (`FSM_SPARE_GRUNT`, `engine/spare_grunt.py`, knobs `FSM_SPARE_*`) tracks the grunt and the civilians through dropouts, refuses every shot whose lane passes the grunt (every fire path), walks the civilians nearest-first
+(going first to the civilian a hulk is closing on), and releases the grunt on no civilian, a grunt inside the danger radius, speed, or the time caps.
+
+**Result.** Same lab, same base arm as the Nov 26 screen: 300 paired games each, ACT 8, NET against base:
+
+| setting | NET vs base [95%] | hold, share of ticks |
+|---|---|---|
+| danger radius 90 px, start 3 | −0.014 [−0.039, +0.009] | 0.40% |
+| danger radius 90 px, start 2 | −0.018 [−0.042, +0.005] | 0.36% |
+| danger radius 45 px, start 3 | **−0.040** [−0.064, −0.016] | 0.95% (25.7 ticks = 1.5 s per hold, 366 holds in 300 games); deaths per wave +0.044, rescues 7.58 against 7.53 |
+
+**Why it loses.** Holds happen in only about 6-10% of waves and last 1-1.5 s, and each collects about 0.65 rescues (worth about +0.01 NET at most). The lone grunt closes to 90 px in half of all stays (it moves about 4 px per tick against
+the player's 9.4, but the tour walks toward civilians, not away from the grunt), and releasing it at 45 px costs deaths (a death within 20 ticks of 22% of those releases), while releasing it at 90 px ends the hold. Deaths inside protect and hold are proportional to the time
+spent there; they are not the cost. **Verdict: closed.** The knobs stay in the code, off.
+
+</details>
+
+<details>
+<summary><a id="dec03-missile-round"></a>❌ <b>Cruise-missile knobs on the brain waves</b>: fire the missile's lane, break a stall, shoot from farther, change how the planner flies them. Fifteen mini-screen arms, two full screens, all lost</summary>
+
+**The ideas** (default-off knobs in `engine/missile_knobs.py`, written from the console traces: 569 fatal missiles, `analysis_base4/missile_*.txt`). On the console a stalled player (moving under 30 px in 8 ticks) dies to a missile within 60 px in 25.5% of
+the next 3 ticks against 8.8% when moving; the fatal missile sits on a fire lane on 67% of the last 9 ticks but is shot at on 34%; the hazard rises with the number of missiles visible, not with the number of brains alive; and 41% of fatal encounters are stalls.
+
+- **Missile-lane fire priority** (`FSM_MISSILE_LANE_R`, `_W`, `_GAP`, `_URGENT`, `_EMPTY`): fire the lane a missile within R px sits on (within W px of the lane), ahead of other targets and exempt from fire alternation.
+- **Wider missile fire tier** (`FSM_MISSILE_FIRE_R` 150): the FSM's 104 px projectile tier, for missiles only.
+- **Anti-stall under a swarm** (`FSM_MISSILE_STALL`, `_N`, `_R`): 3 or more missiles visible, nearest within 150 px, under 30 px travelled in 8 ticks, a free heading: commit to it for 3-4 ticks, diagonals preferred.
+- **Planner missile model** (`VSEARCH_W_MISSILE`, `VSEARCH_MISSILE_STRAIGHT`): missile danger weight (1.6); fly a missile straight along its velocity for K steps before it chases (the ROM re-aims only every 8 ticks or less).
+
+**First check: the lab shows the same failure.** 60 base episodes each, ACT 4 (`tools/mamelab/missile_signatures.py` on `LAB_TRACE=1` traces): missile deaths are 63% (W30) and 50% (W40) of deaths; 44.6% / 41.0% of fatal missiles come after a stall (console 41%);
+with a missile within 60 px the death rate over the next 3 ticks is 13.7% / 14.1% stalled against 7.3% / 8.1% moving (console 25.5% against 8.8%); a missile within 120 px on a lane gets that lane fired on 33.9% / 32.8% of ticks (console 38%);
+6.3-6.7 missiles are visible at the hit (console 6); 46% / 44% of shots meet nothing (console 55%); 61% / 67% of missile deaths are within 50 px of a wall (console 59%). So the lab is a fair test of these knobs.
+
+**The test.** Single-wave episodes (9 lives), ACT 4, seed base 20261203, arm A = the stored base cells (a null run of the new code was bit-identical to them). Mini screens: 100 paired episodes on W30 and W40, four design rounds. The two best settings:
+300 paired episodes on W25 / W30 / W35 / W40 at ACT 4 and W30 / W40 at ACT 8. Lives economy per episode = score / 25000 − deaths. Full numbers: `results/dec03/missile/TABLE.md`.
+
+| setting (full screen) | W30 ACT 4 deaths/episode diff | W35 | W40 | W30 ACT 8 | economy diff W30 / W35 / W40 (ACT 4) |
+|---|---|---|---|---|---|
+| `FSM_MISSILE_LANE_R=160 FSM_MISSILE_LANE_EMPTY=1` | +0.05 [−0.06, +0.16] | **+0.17 [+0.05, +0.29]** | +0.04 [−0.09, +0.18] | +0.09 [−0.03, +0.19] | −0.06 / **−0.19 [−0.33, −0.06]** / −0.04 |
+| `VSEARCH_W_MISSILE=1.2` | +0.06 [−0.04, +0.17] | +0.01 [−0.10, +0.14] | −0.05 [−0.18, +0.06] | −0.02 [−0.13, +0.10] | −0.04 / −0.03 / +0.08 (all intervals contain 0) |
+
+(Positive deaths difference = more deaths with the knob.) Mini screens, W30 / W40 deaths per episode, knob minus base: lane 120 +0.30 / +0.31 (harmful); lane 120 with a gap tick +0.30 / +0.15; lane 120 with gap and "no urgent hostile within 70 px" +0.14 / +0.08;
+lane 60 +0.17 / +0.24; lane 90 with 8 px lanes +0.22 / +0.25; lane on empty shots only (120, 160) +0.09 / +0.04 and +0.08 / −0.07; wider fire tier 150 +0.11 / +0.08; stall 3 +0.11 / −0.05, stall wide +0.14 / −0.01, stall swarm of 4 +0.16 / −0.05;
+missile weight 2.2 +0.16 / +0.05, 1.2 +0.14 / −0.08; straight-flight model, 3 steps +0.24 / +0.15 and 5 steps +0.22 / +0.26 (missile deaths +0.3 to +0.6 per episode: the chaser model is the right one).
+
+**Why none works (measured).** Missile deaths per episode do not move (W30 1.03 for base against 1.00-1.13 in every lane arm) while other deaths rise: the lane override takes shots from grunts and progs, and with it on the bot kills fewer missiles
+(25-point events per episode 20.6 base, 16.7 lane 120; 19.5 with a gap tick), because holding a direction fires every 8 frames and the alternation was already shooting missiles that crossed a lane. The stall knob engages in 13% of ticks (14 commitments per episode) but
+in 70% of the stalled swarm ticks no free heading exists (35-51 "no free heading" events per episode), and the stalls it breaks do not become fewer deaths. Every perturbation costs about 0.1 deaths on W30 (all 15 arms; the null run reproduces base exactly),
+which says the base sits on a flat optimum there. **Verdict: all lost.** The knobs stay in the code, off.
+
+</details>
+
+<details>
+<summary><a id="tick-scale-error"></a>⚪ <b>The tick-scale error</b>: the planner believes threats move 14-16% slower than they do on the console; fix built, default off, expected gain about +0.02 NET, only a console test can settle it</summary>
+
+**The error (console only).** The tracker's velocities are px per decision tick (consecutive samples), and the planner's step is one decision tick: the player moves DXY x k per step, where k = the measured decision tick / the 66.7 ms nominal tick
+(k about 0.864 on the console, 0.853-0.874 over five sessions; a 57 ms tick). But `_clearance_search_impl` (`engine/clearance_planner.py:506`) also multiplies every threat velocity by k. The same mistake is made in the fire-lane test of `_alternate_fire`,
+in the player velocity (divided by k) and in the laser lead (56 px should be 56 x k). The clamps and the horizons are correct. The lab runs at k = 1, so it cannot show this error. It was found while looking at the missile deaths.
+
+Audit, one line per use (units: the tracker and `ProjectileCoaster` give px per DECISION tick; DXY x k is px per decision tick; the laser, 56 px, is per NOMINAL tick):
+
+| where | quantity | right on the console (k 0.86)? | error | knob |
+|---|---|---|---|---|
+| `clearance_planner.py:506` | threat velocity x k, per-decision-tick velocity on a per-decision-tick step | no, should be x1 | threats 0.84-0.86 of real (grunts 0.79) | `VSEARCH_THREAT_TICK_FIX=1` |
+| `clearance_planner.py:591` (`_alternate_fire`) | threat velocity x k in the fire-lane block test | no, should be x1 | same 14% | `VSEARCH_FIRE_TICK_FIX=1` |
+| `brain.py:377` (`_player_vel`) | DXY (px per decision tick) / k, compared with per-decision-tick threat velocity | no, should be /1 | player 1/k = 16% fast against threats | `VSEARCH_FIRE_TICK_FIX=1` |
+| `brain.py:451-485` (`_laser_ppt`, lead `v*d/56`) | flight time d/56 nominal ticks applied to a per-decision-tick velocity | no, needs d/(56 k) | lead 16% too long | `VSEARCH_FIRE_TICK_FIX=1` |
+| `clearance_planner.py:354` (`set_tick_scale`, DXY x k) | player step per decision tick | right in k, but the real step is 1.06-1.10 x DXY x k | player 8% faster than modelled (k is the median tick, the player covers distance per mean tick) | `VSEARCH_PLAYER_STEP_MULT=1.08`, not part of the fix |
+| `clearance_planner.py:359-362` (`_spd`) and the `_spd(...)` calls in `:388-424` | speed clamps in nominal px per tick, x k | yes, a clamp on a per-decision-tick speed | none | none needed |
+| `clearance_planner.py:355` (`CLEAR_H / k`), `:531` (`WALL_H / k`) | horizons in steps from times | yes, a time over a longer step count | none | none needed |
+
+**Measured on the console** (`analysis_base4/tickscale_measure.py`, 150,000 ticks per session, straight 12-tick chains, ratio = planner step k x |v| over the real step per decision tick, median with bootstrap interval; five sessions):
+
+| class | chains/session | planner / real step | tracked v / real |
+|---|---|---|---|
+| CruiseMissile | 145-231 | 0.844-0.877 (CI half-width 0.01) | 0.99-1.01 |
+| EnforcerBullet (sparks) | 1,275-1,665 | 0.832-0.856 | 0.98 (tracker 2% low) |
+| TankShell | 370-469 | 0.842-0.872 | 1.00 |
+| Hulk | 50,000-54,000 | 0.832-0.852 | 0.97-0.98 |
+| Grunt | 26,000-27,600 | 0.786-0.801 | 0.92 (tracker 8% low) |
+| player: real step / (DXY x k) | 650-760 runs | 1.062-1.097 (CI ±0.005) | |
+
+For projectiles and hulks the error is k (within 1-3%). The tracker itself is right for projectiles. Grunts are another 8% low because of the EMA of their jittery steps; that is the same in the lab and not a unit error. The fix makes projectile steps right and leaves grunts 8% slow and the player 8% under-modelled.
+
+**The fix** (default off): `VSEARCH_THREAT_TICK_FIX=1`, `VSEARCH_FIRE_TICK_FIX=1` and `VSEARCH_PLAYER_STEP_MULT=1.08` (the first two alone are the minimal version). `tests/test_tick_scale_fix.py` pins the knob behaviour at k = 0.864 and the knobs-off identity with `c61e0d3`.
+
+**Injection in the lab.** The lab cannot run a 57 ms decision tick, but it can run the error: `LAB_THREAT_SCALE_INJECT=f` and `LAB_FIRE_SCALE_INJECT=f` (see `docs/MAME_LAB.md`). Arm A = the correct lab, arm B = the error injected; the loss from injecting the error estimates
+what the console gains from the fix. Natural games (300, ACT 8, seed 20261113, A = stored base, band W5-25, NET = score/25000 − deaths per wave):
+
+| B arm | deaths/wave diff | NET diff | what moves |
+|---|---|---|---|
+| threat x 0.864 | +0.025 [+0.001, +0.049] | −0.018 [−0.042, +0.006] | "other" killers +0.020 [+0.004, +0.036]; projectiles +0.006 |
+| threat x 0.75 | +0.046 [+0.019, +0.073] | −0.035 [−0.061, −0.008] | other +0.024; projectiles +0.023 [−0.006, +0.052] |
+| threat x 0.93 | +0.022 [−0.001, +0.045] | −0.033 [−0.056, −0.009] | CruiseMissile +0.009; other +0.015 |
+| threat x 1.08 (the opposite sign: what the threat-only fix leaves) | −0.000 [−0.024, +0.023] | −0.028 [−0.053, −0.002] | projectiles −0.020 [−0.048, +0.007]; score per wave −700 |
+| fire x 0.864 | +0.010 [−0.013, +0.033] | −0.019 [−0.041, +0.003] | nothing |
+| threat + fire x 0.864 | +0.021 [−0.004, +0.046] | −0.016 [−0.042, +0.010] | other +0.020; CruiseMissile +0.010 |
+
+Single-wave episodes (300, ACT 4, seed 20261203, lives economy per episode = score/25000 − deaths, B − A): threat x 0.864: W19 +0.001 [−0.19, +0.19], W23 **−0.169 [−0.325, −0.012]**, W30 −0.102 [−0.233, +0.024], W40 +0.095 [−0.076, +0.265];
+fire x 0.864: +0.044 [−0.005, +0.095], +0.019, −0.002, −0.006 (all contain 0); both: +0.012, −0.098, −0.115, +0.123 (all contain 0); threat x 0.75 (W30, W40): −0.071, +0.113; threat x 0.93: −0.077, +0.041;
+threat x 1.08 (W23, W30, W40): +0.025, −0.125 [−0.264, +0.008], −0.009. Missile deaths per episode do not move on W30 / W40 (+0.00 to +0.03; +0.11 at 0.75 on W30).
+
+**Estimate for the console: about +0.02 NET per wave, weak.** Threat injection costs 0.02-0.035 NET per wave (0.864, 0.75 and 0.93: 0-4% more deaths per wave; each NET negative, two with intervals excluding 0, no clean dose response). The 1.08 dose, the error in the
+opposite direction, costs the same (−0.028 [−0.053, −0.002]) by a different route (fewer projectile deaths, less score), so the lab's base sits near a flat optimum in this scale and any perturbation of it costs about 0.02-0.03. The fire-side error costs about the same on its own (−0.019, interval including 0),
+and adding it to the threat error does not add up (−0.016). No single arm is clearly non-zero. What limits the estimate:
+
+1. The lab is at k = 1, so the injection reproduces the relative scale error and the clamp interplay but not the console's timing (57 ms decision, its input delay, jitter).
+2. The planner margins were tuned with the error present, so the fixed console resembles the lab but the lab never saw the console's other errors (player +8%, grunts −8%), which a hand-tuned planner may have partly compensated for.
+3. The half-width of one natural arm is 0.025 NET, as large as the effect.
+4. The single-wave cells disagree in sign between W23 / W30 and W40.
+5. The planner's threat step is 0.855 of real and its player step is 1/1.08 = 0.926 of real, so the relative error today is 0.855 / 0.926 = 0.92 (the 0.93 dose, −0.033). The threat fix alone turns that into 1.0 / 0.926 = 1.08, an error of the same size the other way
+   (threats look 8% fast against the player, which is cautious; the 1.08 dose above is the lab's version of it, −0.028); only with `VSEARCH_PLAYER_STEP_MULT=1.08` is the relative scale right.
+
+**Verdict.** Built and unit-tested, default off. Only a console A/B can settle it: two 20-game sessions tagged `tickfix` with all three knobs, judged on NET against the 100 base games (operator command in `docs/ROUND23_NOTE_TO_ERIC.md`).
+
+</details>
+
+**How the merge was checked.** The four lab branches (start-wave, grunt openings, missile knobs with the tick-scale fixes, spare-a-grunt v2) were merged into one branch. 356 tests pass, the golden-hash file is unchanged,
+the knob registry went from 49 to 90 knobs, and with every new knob off the lab is identical to the stored arms: 20 of 20 natural games and 20 of 20 start-wave episodes.
 
 ### The overall approach
 
@@ -545,40 +818,6 @@ listing.
 </details>
 
 <details>
-<summary><a id="grunt-openings"></a>⚪ <b>Surviving the grunt-swarm opening (Dec 3)</b>: breakout lost, anti-dither flat, swarm evasion trims deaths ~0.25 a wave but costs score; not promoted</summary>
-
-**Why.** On the console 79% of grunt-wave starts (waves 9/19/29/39...) end in a death within 10 s, 92% of them
-at the screen centre, and the bot changes heading ~12 times a second there (7 reversals). The MAME lab, played
-from the wave start with 9 lives (`--start-wave`, single-wave episodes), shows the same signature: 78-90% of
-wave starts die within 10 s, 6 reversals a second, 77-82 px net after 3 s (console 81-119), 83-85% of deaths in
-the centre. In the lab 91% of ALL deaths on W19/W29 fall in the first 10 s of a life (66% in the first 5 s), so the
-whole problem is the opening of each life, wave start and respawns alike.
-
-| Knob (default off) | What it does | Result (ACT 4, 100-episode screens, deaths per wave, positive = fewer with the knob) |
-|---|---|---|
-| `FSM_BREAKOUT` | on a swarm (6+ grunts within 150 px, 5+ octants), commit to the least blocked of 8 corridors (hulks = walls), fire along it, planner may turn it only +-45 degrees | W19 −0.31, W29 −0.54 (worse). Keeping the commitment after leaving the ring: −0.77 / −0.99; reversals fell to 1 a second and net 3 s displacement tripled, but the bot died running into grunts. With the planner free to turn (`_DEV=4`) it was neutral (0 / +0.04) |
-| `VSEARCH_ANTI_DITHER=3` | block reversals while the old heading is safe | +0.04 / +0.06 (flat) |
-| `FSM_SWARM_EVADE=N` (+`_R`, `_MODE`) | with N grunts within R px steer by the least blocked corridor (or by a simulated chase) instead of away from the nearest grunt; no commitment | +0.1 to +0.4 in every variant |
-
-Full screens (300 paired episodes): `FSM_SWARM_EVADE=6 FSM_SWARM_EVADE_R=150` W19 +0.29, W29 +0.32, W39 −0.07;
-`FSM_SWARM_EVADE=4 _R=150 _MODE=1 _H=8` W19 +0.27, W29 +0.18, W39 +0.31; fresh seeds: +0.24/+0.34/+0.32 and
-+0.19/+0.26/+0.32, first-10-s deaths down 2-17 points. Ordinary waves (W23, W30) are flat. **But natural games
-(300, ACT 8) lose NET** (−0.018 and −0.041 against −0.226): evasion is on for 14% / 27% of all ticks, overrides
-rescue and hunting, rescues per wave 7.53 → 7.44 / 7.09, score per wave 24.1k → 23.4k / 22.1k.
-
-**Gated version (same day).** `FSM_SWARM_EVADE_WAVE_NG=50` lets evade act only on a wave whose grunt count peaked at 50+
-(swarm waves start with 60-80, standard 35, brain 25-30; the latch is cleared by `brain.reset(new_wave=True)` and kept
-across deaths). On W23 and W30 the gated bot is identical to base episode by episode (240/240). Best setting
-`FSM_SWARM_EVADE=4 _R=150 _MODE=1 _H=8` + gate: single-wave deaths per wave W19/W29/W39 +0.26/+0.18/+0.29 (screen),
-+0.19/+0.26/+0.35 (fresh seeds, all intervals above zero), W9 +0.04; economy (score/25000 − deaths) up everywhere.
-Natural games: ACT 8 (300) NET −0.004 [−0.023, +0.016], deaths on waves ending in 9 −0.23 [−0.38, −0.08];
-ACT 4 (746 paired games) NET −0.001 [−0.005, +0.002], deaths per wave −0.008 [−0.015, −0.002], on waves ending in 9
-−0.08 [−0.16, −0.01], evade on 7% of ticks. The saved lives are paid back in score (rescues and kills lost while
-steering): a real but small effect, NET-neutral. Numbers: `results/dec03/gruntopen/PROGRESS.md`.
-
-</details>
-
-<details>
 <summary><a id="smarter-dodging-math"></a>⚪ <b>Smarter dodging math</b>: about 10 variants, all flat</summary>
 
 Refinements to how the planner searches, each tested on the farm or on video:
@@ -744,24 +983,8 @@ the base arm is not a lucky draw (it reproduces the Nov 13 base bit for bit on t
 hand and A/B for months is simply at a local optimum where small steering and targeting changes cost more
 than they win. All five knobs stay in the code, off, for anyone who wants a console test.
 
-**Dec 3: the rebuilt spare-a-grunt (`FSM_SPARE_GRUNT`, `engine/spare_grunt.py`), same lab, same base arm.**
-The Nov 26 test was not fair (hold 3 ticks per entry). Diagnosis on 60 instrumented games: the spared grunt
-or the last civilian was missing from the detections on about 12% / 10% of ticks, and the old code ended
-the stay on any single miss; with early protect the "farthest grunt" identity flipped on 28% of protect
-ticks; a shot lane passed the protected grunt on 4.7% of protect ticks (FSM shot 5.6%, move-direction
-fallback 3.6%, fire alternation 3.3%, planned fire 8%); a grunt was gone while enemies and civilians
-remained in 79% of waves, and hold was reached in 9% of waves. The rebuild tracks the grunt and the
-civilians through dropouts, refuses every shot whose lane passes the grunt, drops the hulk exit for a
-nearest-first tour that goes first to the civilian a hulk is closing on, and releases the grunt on
-no civilian / grunt inside a danger radius / speed / caps. 300 paired games each: danger radius 90 px
-NET -0.014 [-0.039, +0.009] (hold 0.40% of ticks) and -0.018 [-0.042, +0.005] (0.36%); danger radius
-45 px (the only setting with a clearly longer hold: 0.95% of ticks, 25.7 ticks = 1.5 s per hold,
-366 holds in 300 games) NET **-0.040** [-0.064, -0.016], deaths per wave +0.044, rescues 7.58 against 7.53.
-Why: holds happen in only about 6-10% of waves and last 1-1.5 s, which collects 0.6-0.7 rescues per hold
-(about +0.01 NET at most); the lone grunt closes to 90 px in half of all stays (it is about 4 px per tick
-against the player's 9.4, but the tour walks toward civilians, not away), and releasing it at 45 px costs
-deaths (a death within 20 ticks of 22% of those releases) while releasing it at 90 px ends the hold.
-Deaths inside protect and hold are proportional to the time spent there; they are not the cost.
+**Dec 3: the rebuilt spare-a-grunt.** The Nov 26 test of `FSM_SAVE_GRUNT` was not a fair test of the idea (save mode hardly ever got going). A rebuilt version (`FSM_SPARE_GRUNT`)
+was tested on the same arm and also lost; see [Spare the last grunt, rebuilt](#spare-a-grunt-v2) in the Dec 3-4 round.
 
 </details>
 
@@ -850,112 +1073,6 @@ No effect on Xenia (8 games per arm) or on the farm.
 **Why:** the best lead is a flat plateau from 0.5 to 0.9 ticks (see
 [the lead fix](#aim-where-things-will-be-the-biggest-win)), so differences this
 small don't change play.
-
-</details>
-
-<details>
-<summary><a id="dec03-missile-round"></a>❌ <b>The Dec 3 missile round</b>: fire the lane a cruise missile sits on, break a stall in a missile swarm, shoot missiles from farther, change how the planner flies them. Fifteen mini-screen arms, two full screens, none better than base</summary>
-
-**The ideas** (default-off knobs, written from the console traces: 569 fatal missiles, `analysis_base4/missile_*.txt`).
-The fatal missile sits on a fire lane two ticks in three but is shot at on one in three, and 41% of fatal encounters are stalls.
-
-- **Missile-lane fire priority** (`FSM_MISSILE_LANE_R`, `_W`, `_GAP`, `_URGENT`, `_EMPTY`): fire the lane a missile within R px
-  sits on (within W px of the lane), ahead of other targets and exempt from fire alternation.
-- **Wider missile fire tier** (`FSM_MISSILE_FIRE_R` 150): the FSM's 104 px projectile tier, for missiles only.
-- **Anti-stall under a swarm** (`FSM_MISSILE_STALL`, `_N`, `_R`): 3+ missiles visible, nearest within 150 px, under 30 px travelled in
-  8 ticks, a free heading: commit to it for 3-4 ticks, diagonals preferred.
-- **Planner missile model** (`VSEARCH_W_MISSILE`, `VSEARCH_MISSILE_STRAIGHT`): missile danger weight (1.6); fly a missile straight along
-  its velocity for K steps before it chases (the ROM re-aims only every 8 ticks or less).
-- **Threat tick-scale fix** (`VSEARCH_THREAT_TICK_FIX`): see below; not testable in the lab.
-
-**First check: the lab shows the same failure.** 60 base episodes each, ACT 4 (`tools/mamelab/missile_signatures.py` on `LAB_TRACE=1`
-traces): missile deaths 63% (W30) and 50% (W40) of deaths; 44.6% / 41.0% of fatal missiles come after a stall (console 41%); with a missile
-within 60 px the death rate over the next 3 ticks is 13.7% / 14.1% stalled against 7.3% / 8.1% moving (console 25.5% against 8.8%);
-a missile within 120 px on a lane gets that lane fired on 33.9% / 32.8% of ticks (console 38%); 6.3-6.7 missiles visible at the hit (console 6);
-46% / 44% of shots meet nothing (console 55%); 61% / 67% of missile deaths within 50 px of a wall (console 59%). The lab reproduces the
-signatures, so the lab is a fair test of these knobs.
-
-**The test.** Single-wave episodes (9 lives), ACT 4, seed base 20261203, arm A = the stored base cells (the null run of the new code was bit-identical to them).
-Mini screens: 100 paired episodes on W30 and W40, four design rounds. Best two settings, 300 paired episodes on W25/W30/W35/W40 at ACT 4 and
-W30/W40 at ACT 8. Lives economy per episode = score / 25000 - deaths. Full numbers: `results/dec03/missile/TABLE.md`.
-
-| setting (full screen) | W30 ACT 4 d/ep diff | W35 | W40 | W30 ACT 8 | economy diff W30 / W35 / W40 (ACT 4) |
-|---|---|---|---|---|---|
-| `FSM_MISSILE_LANE_R=160 FSM_MISSILE_LANE_EMPTY=1` | +0.05 [-0.06, +0.16] | **+0.17 [+0.05, +0.29]** | +0.04 [-0.09, +0.18] | +0.09 [-0.03, +0.19] | -0.06 / **-0.19 [-0.33, -0.06]** / -0.04 |
-| `VSEARCH_W_MISSILE=1.2` | +0.06 [-0.04, +0.17] | +0.01 [-0.10, +0.14] | -0.05 [-0.18, +0.06] | -0.02 [-0.13, +0.10] | -0.04 / -0.03 / +0.08 (all intervals contain 0) |
-
-Mini screens (W30 / W40 deaths per episode, knob minus base): lane 120 +0.30 / +0.31 (harmful); lane 120 with a gap tick +0.30 / +0.15; lane 120 with gap and
-"no urgent hostile within 70 px" +0.14 / +0.08; lane 60 +0.17 / +0.24; lane 90 with 8 px lanes +0.22 / +0.25; lane on empty shots only (120, 160) +0.09 / +0.04 and +0.08 / -0.07;
-wider fire tier 150 +0.11 / +0.08; stall 3 +0.11 / -0.05, stall wide +0.14 / -0.01, stall swarm of 4 +0.16 / -0.05; missile weight 2.2 +0.16 / +0.05, 1.2 +0.14 / -0.08;
-straight-flight model, 3 steps +0.24 / +0.15 and 5 steps +0.22 / +0.26 (missile deaths +0.3 to +0.6 per episode: the chaser model is the right one).
-
-**Why none works (measured).** Missile deaths per episode do not move (W30 1.03 base against 1.00-1.13 in every lane arm) while other deaths rise: the lane
-override takes shots from grunts and progs, and with it on the bot kills fewer missiles (25-point events per episode 20.6 base, 16.7 lane 120; 19.5 with a gap tick),
-because holding a direction fires every 8 frames and the alternation was already shooting missiles that crossed a lane. The stall knob engages in 13% of ticks
-(14 commitments per episode) but in 70% of the stalled swarm ticks no free heading exists (35-51 "no free heading" events per episode), and the stalls it breaks do not
-become fewer deaths. Every perturbation costs about 0.1 deaths on W30 (all 15 arms; the null run reproduces base exactly), which says the base is on a flat optimum there.
-
-**The tick-scale question (answer: yes; threats are 14-16% slow in the planner on the console).** The tracker's velocities are px per decision tick (consecutive samples),
-the planner step is one decision tick (the player moves DXY x k per step, k = measured tick / 66.7 ms = 0.853-0.874 over five base/conf20 sessions), but
-`_clearance_search_impl` (`engine/clearance_planner.py:506`) also multiplies every threat velocity by k. In the lab k = 1, so the lab cannot show it. The fix is
-`VSEARCH_THREAT_TICK_FIX=1` (default off), unvalidated on the console because MAME cannot run a 57 ms decision tick. (The first estimate above, "89% of the real step",
-used a tracked speed that was not the planner's; the five-session measurement below replaces it.)
-
-**Tick-scale audit and injection (Dec 3, second pass).**
-Audit, one line per use (units: the tracker and `ProjectileCoaster` give px per DECISION tick; DXY x k is px per decision tick; the laser, 56 px, is per NOMINAL tick):
-
-| where | quantity | right on the console (k 0.86)? | error | knob |
-|---|---|---|---|---|
-| `clearance_planner.py:506` | threat velocity x k, per-decision-tick velocity on a per-decision-tick step | no, should be x1 | threats 0.84-0.86 of real (grunts 0.79) | `VSEARCH_THREAT_TICK_FIX=1` |
-| `clearance_planner.py:591` (`_alternate_fire`) | threat velocity x k in the fire-lane block test | no, should be x1 | same 14% | `VSEARCH_FIRE_TICK_FIX=1` |
-| `brain.py:377` (`_player_vel`) | DXY (px per decision tick) / k, compared with per-decision-tick threat velocity | no, should be /1 | player 1/k = 16% fast against threats | `VSEARCH_FIRE_TICK_FIX=1` |
-| `brain.py:451-485` (`_laser_ppt`, lead `v*d/56`) | flight time d/56 nominal ticks applied to a per-decision-tick velocity | no, needs d/(56 k) | lead 16% too long | `VSEARCH_FIRE_TICK_FIX=1` |
-| `clearance_planner.py:354` (`set_tick_scale`, DXY x k) | player step per decision tick | right in k, but the real step is 1.06-1.10 x DXY x k | player 8% faster than modelled (k is the median tick, the player covers distance per mean tick) | `VSEARCH_PLAYER_STEP_MULT=1.08`, not part of the fix |
-| `clearance_planner.py:359-362` (`_spd`) and the `_spd(...)` calls in `:388-424` | speed clamps in nominal px per tick, x k | yes, a clamp on a per-decision-tick speed | none | none needed |
-| `clearance_planner.py:355` (`CLEAR_H / k`), `:531` (`WALL_H / k`) | horizons in steps from times | yes, a time over a longer step count | none | none needed |
-
-Console measurement (`analysis_base4/tickscale_measure.py`, 150,000 ticks per session, straight 12-tick chains, ratio = planner step k x |v| over the real step per decision tick, median with bootstrap interval; 5 sessions):
-
-| class | chains/session | planner / real step | tracked v / real |
-|---|---|---|---|
-| CruiseMissile | 145-231 | 0.844-0.877 (CI half-width 0.01) | 0.99-1.01 |
-| EnforcerBullet | 1,275-1,665 | 0.832-0.856 | 0.98 (tracker 2% low) |
-| TankShell | 370-469 | 0.842-0.872 | 1.00 |
-| Hulk | 50,000-54,000 | 0.832-0.852 | 0.97-0.98 |
-| Grunt | 26,000-27,600 | 0.786-0.801 | 0.92 (tracker 8% low) |
-| player: real step / (DXY x k) | 650-760 runs | 1.062-1.097 (CI +/-0.005) | |
-
-For projectiles and hulks the error is k (within 1-3%); k_applied was 0.853-0.874. The tracker itself is right for projectiles (per decision tick). Grunts are another 8% low
-(the EMA of their jittery steps), which is the same in the lab and not a unit error. The fix makes projectile steps right and leaves grunts 8% slow and the player 8% under-modelled.
-
-Injection in the lab (`LAB_THREAT_SCALE_INJECT=f`, `LAB_FIRE_SCALE_INJECT=f`, see `docs/MAME_LAB.md`): arm A = the correct lab, arm B = the error injected. The loss from
-injecting the error estimates what the console gains from the fix. Natural games (300, ACT 8, seed 20261113, A = stored base, band W5-25, NET = score/25000 - deaths per wave):
-
-| B arm | deaths/wave diff | NET diff | what moves |
-|---|---|---|---|
-| threat x 0.864 | +0.025 [+0.001, +0.049] | -0.018 [-0.042, +0.006] | "other" killers +0.020 [+0.004, +0.036]; projectiles +0.006 |
-| threat x 0.75 | +0.046 [+0.019, +0.073] | -0.035 [-0.061, -0.008] | other +0.024; projectiles +0.023 [-0.006, +0.052] |
-| threat x 0.93 | +0.022 [-0.001, +0.045] | -0.033 [-0.056, -0.009] | CruiseMissile +0.009; other +0.015 |
-| threat x 1.08 (the opposite sign: what the threat-only fix leaves) | -0.000 [-0.024, +0.023] | -0.028 [-0.053, -0.002] | projectiles -0.020 [-0.048, +0.007]; score per wave -700 |
-| fire x 0.864 | +0.010 [-0.013, +0.033] | -0.019 [-0.041, +0.003] | nothing |
-| threat + fire x 0.864 | +0.021 [-0.004, +0.046] | -0.016 [-0.042, +0.010] | other +0.020; CruiseMissile +0.010 |
-
-Single-wave episodes (300, ACT 4, seed 20261203, lives economy per episode = score/25000 - deaths, B - A): threat x 0.864: W19 +0.001 [-0.19, +0.19], W23 **-0.169 [-0.325, -0.012]**,
-W30 -0.102 [-0.233, +0.024], W40 +0.095 [-0.076, +0.265]; fire x 0.864: +0.044 [-0.005, +0.095], +0.019, -0.002, -0.006 (all contain 0); both: +0.012, -0.098, -0.115, +0.123 (all contain 0);
-threat x 0.75 (W30, W40): -0.071, +0.113; threat x 0.93: -0.077, +0.041; threat x 1.08 (W23, W30, W40): +0.025, -0.125 [-0.264, +0.008], -0.009. Missile deaths per episode do not move on W30/W40 (+0.00 to +0.03; +0.11 at 0.75 on W30).
-
-**Estimate for the console.** Threat injection costs about 0.02-0.035 NET per wave (0.864, 0.75, 0.93: 0-4% more deaths per wave; each NET negative, two with intervals excluding 0, no
-clean dose response). The 1.08 dose, the error in the other direction, costs the same (-0.028 [-0.053, -0.002]) by a different route (fewer projectile deaths, less score),
-so the lab's base sits near a flat optimum in this scale and any perturbation of it costs about 0.02-0.03: that is a loss from leaving the tuned point, and it
-reads as an upper bound on the fix gain only if the console's tuned point is the lab's. The fire-side error costs about the same on its own (-0.019) with an interval including 0, and adding it to the threat error does not add up (-0.016).
-So the fix should be worth about +0.02 NET per wave, and that is not distinguishable from zero in any one arm.
-What limits it: (1) the lab is at k = 1, so the injection reproduces the relative scale error and the clamp interplay but not the console's timing (57 ms decision, its input
-delay, jitter); (2) the base weights were tuned at k = 1, so the fixed console resembles the lab but the lab never saw the console's other errors (player +8%, grunts -8%, which a
-hand-tuned planner may have partly compensated for); (3) half-width of one natural arm is 0.025 NET, as large as the effect; (4) the single-wave cells disagree in sign between W23/W30 and W40;
-(5) the planner's threat step is 0.855 of real and its player step is 1/1.08 = 0.926 of real, so the relative error today is 0.855 / 0.926 = 0.92 (the 0.93 dose, -0.033).
-The threat fix alone turns that into 1.0 / 0.926 = 1.08, an error of the same size the other way (threats look 8% fast against the player, which is cautious); only with
-`VSEARCH_PLAYER_STEP_MULT=1.08` is the relative scale right. The lab cannot say whether the cautious side is cheaper than the slow side; the injected 1.08 dose was not run.
-Operator string for the full fix: `VSEARCH_THREAT_TICK_FIX=1 VSEARCH_FIRE_TICK_FIX=1 VSEARCH_PLAYER_STEP_MULT=1.08`; the first two alone are the minimal version.
 
 </details>
 
@@ -1431,7 +1548,10 @@ screen. Writing to it changes the display and nothing else. A second candidate
 turned out to be a frame counter.
 
 **What we do instead:** the exact-state harness ends each game at a set wave, so
-every game spends as much time as possible in the late waves.
+every game spends as much time as possible in the late waves. This is about the Xbox
+game. The MAME lab can start a game at any wave since Dec 3, by writing the arcade
+ROM's own wave counter, so that the game builds wave N itself
+([the lab entry](#start-wave-lab)).
 
 </details>
 
@@ -1579,14 +1699,18 @@ added an ability (dodge planner, hunting, rescuing, shooting the launcher).
 
 ## 6. What's still open
 
-None of these has been tested. This is where new ideas have room. Each has a
+Nothing below the struck-through rows has been tested to a result. This is where new ideas have room. Each has a
 rough estimate of its chances, so nobody spends a week on a long shot by
 accident.
 
 | Direction | Why it might work | Chances |
 |---|---|---|
-| **Find out what actually kills the bot on the console** (round 15, instrumented) | On Eric's console the bot has sat at waves 9-12 through rounds 12-14 while the emulator went from 13 to 30 with the same code. At equal waves it earns the same score but loses lives ~1.5x as fast, starting in waves 2-5. None of the summary numbers we get back (timing, capture freshness, geometry, scoreboard) differ, and no console run has ever recorded what was next to the player when it died. Round 15 records every decision and the frames around each death; the analysis compares the console to the emulator's own death profile (52% at a wall, 18% killer not visible, sparks 31%). The GPT Astra weekend screens (Sept 12-14, twelve emulator changes) found nothing, which makes this the open question. | **High that it tells us where to look; only Eric can run it** |
-| **Lower-delay capture on the console** | Goes straight at the remaining problem. One rig showed 40% duplicate frames. Only Eric can test this. | **Moderate, and cheap to try** |
+| ~~**Find out what actually kills the bot on the console**~~ | Done in rounds 15-20 and again on the 100 baseline games: see [the Dec 3-4 round](#wave-number-finding) for where the lives go now. | Closed |
+| ~~**Lower-delay capture on the console**~~ | Done Sep 23: the Magewell low-latency mode took the console from a mean of about 30 to about 39; the card's own cost is 16.9 ms, the floor for any card. | Closed |
+| **Test the tick-scale fix on the console** | The planner believes threats move 14-16% slower than they do on Eric's rig ([the error](#tick-scale-error)). Lab injection says about +0.02 NET; only the console can show it. Two 20-game sessions, tag `tickfix`, judged on NET against the 100 base games. | **Moderate; the current candidate** |
+| **Swarm evasion (G2) on the console** | Saves 0.2-0.35 deaths on waves 19/29/39 in the lab but is NET-neutral there; console games reach waves 29 and 39 far more often. Second priority, tag `swarm`, never together with the tick fix before each is judged alone. | **Low to moderate** |
+| **An opening for the grunt waves modelled on how a person plays them** | Two attempts (run for the gap: worse; drift to the least blocked side: a little better) are the bot's own ideas. We have asked the operator how he opens waves 9, 19 and 29. | **Unknown until we hear back** |
+| **Grunt deaths on the deep brain waves** | Grunts are 12-29% of deaths on waves 25-40 in the lab (ACT 4), more as the waves deepen, and the missile knobs did not touch them. Not looked at yet. | **Low to moderate** |
 | ~~Re-run the wall-repulsion and open-space tests on the fixed farm~~ | Done Nov 13 on the MAME lab: four wall knobs, all lost ([the wall round](#wall-round-nov13)). | Closed |
 | **An exact game model + look-ahead over whole move sequences** | Planned on MAME in July; the data plumbing was built, the model never was. It's the one planner idea aimed at beating the perfect-information bot's late waves. | Low to moderate; weeks of work |
 | **"Clear a route, then take it"** (plan moves and shots together) | [Shoot the launcher](#shoot-the-launcher-boxing-you-in) is a narrow version and it won on video. The general version is untested. | Low to moderate |

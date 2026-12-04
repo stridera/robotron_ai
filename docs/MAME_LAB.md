@@ -19,7 +19,8 @@ $PY tools/mamelab/run_ab.py --help
 | `tools/mamelab/labpaths.py` | the configurable paths (table below) |
 | `tools/mamelab/pin_checkout.sh` | `git archive` a rev into the pinning dir and print the path for `--checkout` |
 | `tools/mamelab/startwave.py`, `wave_stats.py`, `startwave_table.py`, `wavestate_compare.py`, `same_games.py` | start-wave episodes: patched server, per-wave statistics, base table, authenticity diff, "same games" check (section "Start-wave episodes") |
-| `tools/mamelab/trace_ep.py`, `signature.py`, `abreport.py`, `abtable.py` | opening statistics (2026-12-03): `LAB_TRACE=1` (via `--env`) writes a per-tick trace `<stem>.jsonl.trace`; `signature.py DIR` = deaths in the first 10 s of a life, reversals/s, net displacement at 1 s and 3 s, death position class and killer bearing; `abreport.py DIR` = paired deaths / score / lives economy (score/25000 - deaths) with intervals plus the same opening numbers per arm; `abtable.py STAGE` = one line per setting and wave. `run_ab.py --b-port-offset N` moves arm B's ports (default 2000) so several B-only batches can share one `--a-from` base |
+| `tools/mamelab/trace_ep.py`, `signature.py`, `abreport.py`, `abtable.py` | opening statistics (2026-12-03), built on the `LAB_TRACE=1` per-tick trace (section "Missile lab"): `signature.py DIR` = deaths in the first 10 s of a life, reversals/s, net displacement at 1 s and 3 s, death position class and killer bearing; `abreport.py DIR` = paired deaths / score / lives economy (score/25000 - deaths) with intervals plus the same opening numbers per arm; `abtable.py STAGE` = one line per setting and wave |
+| `tools/mamelab/missile_signatures.py`, `missile_screen.py`, `killer_shift.py` | the cruise-missile round and the tick-scale injection (sections "Missile lab" and "Tick-scale injection") |
 | `tools/analyze_collision_mame.py` | validity filter + W5-25 band; shared with `run_collision_mame_fresh.py`, imported by run_ab and ab_stats |
 | `~/Code/robotron/mame_lab.py` | the OLD ("legacy") lab loop, driven by `tools/run_collision_mame_fresh.py` |
 
@@ -106,7 +107,8 @@ NET = score/25000 - d/w (wave-weighted, same definition as analyze_collision_mam
 wave, d/w, NET with a paired (resample trials) 95% bootstrap CI and the unpaired CI, plus per-trial win/tie/loss.
 Observed: pairing buys almost nothing (A-B per-game wave correlation ~0 +/- 0.1, paired and unpaired CIs coincide),
 so the CI width is set by N. The project's own CI (`summary.json comparisons_to_baseline`) is the unpaired one.
-Game cap: `--cap-wave 26`, i.e. mean max wave saturates near 26; use it for W5-25 questions, not late waves.
+Game cap: `--cap-wave 26`, i.e. mean max wave saturates near 26; use natural games for W5-25 questions. Deeper waves are tested with single-wave
+episodes (`--start-wave`, section "Start-wave episodes").
 
 ## 4. Legacy lab (reproduces the old numbers)
 
@@ -131,7 +133,8 @@ That script writes to `<repo>/logs/<prefix>` (inside the checkout it is run from
 * **`LAB_FRAMESKIP=4`**: frames per decision (4 = 15 Hz). `mame_lab_pkg.py` asserts it: the package brain is tuned in 15 Hz
   ticks, so do not set another value for `--lab pkg`. (The legacy lab accepts 2 = 30 Hz and scales its tick.)
 * **Wave-26 cap** (`--cap-wave 26`): a game ends at wave 26, so the mean max wave saturates near 26. The analysis band is
-  W5-25. Use this lab for W5-25 questions, not late waves.
+  W5-25. Natural games answer W5-25 questions only; for later waves use `--start-wave` episodes (section "Start-wave episodes"),
+  where the cap is off by default.
 * **Throughput**: about 1,400 games/hour on 16 workers (~24-28 s per game). 300 games/arm = 600 games takes about 30-40 min
   including the ~5% invalid-game replacements and the tail. Run nothing else CPU-heavy meanwhile.
 
@@ -167,8 +170,10 @@ N=48/arm gives NET CI half-width ~0.08, wave CI half-width ~1.5-3. N=300/arm: NE
   pkg lab ACT 4: fire_alt off 10.69 W / 1.315, package default 16.75 W / 1.157, NET delta +0.181 [+0.12, +0.24].
   Console (rounds 14-16): ~12 W without, 16-17.5 W with fire_alt, d/w 1.04-1.33. So the package-brain lab at ACT 4 sits on
   the console's wave numbers, the legacy lab needs ACT 8 for the same; the package lab at ACT 8 is harsher than the console.
-  Which ACT is "the console" for the pkg lab is therefore undecided; the legacy lab's ACT 8 calibration was fitted to a
+  Which ACT is "the console" for the pkg lab is therefore not settled; the legacy lab's ACT 8 calibration was fitted to a
   different tracker. Re-fit before trusting absolute levels; paired knob effects (sign, rough size) agree across all of them.
+  Since 2026-12-03 the single-wave base cells (below) also favour ACT 4: it is closer to the console's deaths per wave on every
+  wave measured. Natural ACT 4 games average about 19 waves, NET -0.066.
 * Planner margins sanity on pkg lab ACT 8: 21/12 (vision pin) vs 18/10 gives 13.06 vs 11.75 W, NET -0.068 [-0.12, -0.02] for 18/10.
 
 ## Save-mode counters and rescues per wave (2026-11-27)
@@ -317,7 +322,7 @@ numbers are censored by lives while these are not.
 
 ## Missile lab (2026-12-03)
 
-Tools added for the cruise-missile round (`WHAT_WE_TRIED.md`, "The Dec 3 missile round"):
+Tools added for the cruise-missile round (`WHAT_WE_TRIED.md`, "The Dec 3-4 round"):
 
 * `LAB_TRACE=1` (`--a-env LAB_TRACE=1` / `--b-env`): `mame_lab_pkg.py` writes `<stem>.jsonl.trace` through `trace_ep.py` (the same
   implementation serves the opening tools above): one `"t"` line per in-play tick (step, wave, player xy, the move/fire the brain chose, the opening
@@ -327,7 +332,7 @@ Tools added for the cruise-missile round (`WHAT_WE_TRIED.md`, "The Dec 3 missile
   share, per-tick hazard stalled against moving, on-lane fire share, shots that meet nothing, wall share), console figures printed beside them.
 * `missile_screen.py DIR [DIR ...]`: paired one-wave screen summary (deaths, missile deaths, score, rescues, lives economy = score / 25000 - deaths, each with a
   95% bootstrap interval); only trials valid in both arms count, so a reused 300-episode arm A is cut to the B trials.
-* `run_ab.py --b-port-offset N`: arm B's port = port base + N + trial, so several B arms can share one reused A (their ports must differ; a reused A needs the
+* `run_ab.py --b-port-offset N`: arm B's port = port base + N + trial (default N = 2000), so several B arms can share one reused A (their ports must differ; a reused A needs the
   stored cell's port base).
 * Brain counters for the missile knobs land in the walllog `save` record (`mk_lane_fires`, `mk_stalls`, `mk_committed_ticks`, `mk_released`, `mk_no_free`).
 
