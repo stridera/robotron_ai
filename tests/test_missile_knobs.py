@@ -48,7 +48,7 @@ class RegistryTest(unittest.TestCase):
         for k, d in (("FSM_MISSILE_LANE_R", "0"), ("FSM_MISSILE_FIRE_R", "0"), ("FSM_MISSILE_STALL", "0"),
                      ("VSEARCH_THREAT_TICK_FIX", "0"), ("FSM_MISSILE_LANE_W", "10"), ("FSM_MISSILE_STALL_N", "3"),
                      ("FSM_MISSILE_STALL_R", "150"), ("VSEARCH_W_MISSILE", "1.6"), ("FSM_MISSILE_LANE_GAP", "0"),
-                     ("FSM_MISSILE_LANE_URGENT", "0"), ("FSM_MISSILE_LANE_EMPTY", "0"), ("VSEARCH_FIRE_TICK_FIX", "0"), ("VSEARCH_MISSILE_STRAIGHT", "0")):
+                     ("FSM_MISSILE_LANE_URGENT", "0"), ("FSM_MISSILE_LANE_EMPTY", "0"), ("VSEARCH_FIRE_TICK_FIX", "0"), ("VSEARCH_PLAYER_STEP_MULT", "1.0"), ("VSEARCH_MISSILE_STRAIGHT", "0")):
             self.assertEqual(knobs.REGISTRY[k][0], d)
         self.assertEqual((mk.LANE_R, mk.STALL_TICKS, fsm.MISSILE_FIRE_R, cp.MISSILE_W, cp.THREAT_TICK_FIX),
                          (0.0, 0, 0.0, 1.6, False))
@@ -345,6 +345,21 @@ class ModelKnobsTest(Base):
         cp.FIRE_SCALE_INJECT = 0.864                            # lab k = 1: console-like errors
         self.assertAlmostEqual(b._player_vel()[0], 9.5 / 0.864, places=6)
         self.assertAlmostEqual(b._laser_ppt(), brain_mod.LASER_PX_PER_TICK / 0.864)
+
+    def test_player_step_mult_applies_only_when_the_scale_adapts(self):
+        self.assertEqual(cp.PLAYER_STEP_MULT, 1.0)
+        base = cp.DXY[3][0]
+        cp.PLAYER_STEP_MULT = 1.08
+        try:
+            cp.set_tick_scale(1.0)
+            self.assertEqual(cp.DXY[3][0], base)               # k = 1 (the lab): untouched
+            cp.set_tick_scale(0.864)
+            self.assertAlmostEqual(cp.DXY[3][0], 9.5 * 0.864 * 1.08, places=6)
+        finally:
+            cp.PLAYER_STEP_MULT = 1.0
+            cp.set_tick_scale(0.5)
+            cp.set_tick_scale(1.0)
+        self.assertAlmostEqual(cp.DXY[3][0], 9.5, places=6)
 
     def test_last_clr_is_none_without_threats(self):
         cp._clearance_search_impl([P], 3, 3)

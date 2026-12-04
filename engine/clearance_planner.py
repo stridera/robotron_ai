@@ -96,6 +96,10 @@ MISSILE_STRAIGHT = int(os.environ.get("VSEARCH_MISSILE_STRAIGHT", "0"))
 #   LAB_FIRE_SCALE_INJECT). They make the lab, where k = 1, commit the console's double-scaling error with factor f:
 #   threat velocities x f in the planner dynamics (threats move f times too slowly against a correct player), and
 #   on the fire side threat velocity x f / player step / f / laser lead x f. None = off.
+# VSEARCH_PLAYER_STEP_MULT (default 1.0): factor on the player step DXY x k when the tick scale adapts (console only; the
+#   lab keeps k = 1 and is untouched). k comes from the MEDIAN decision period, but the player covers distance per MEAN
+#   period, which jitter pushes 1-2 ms higher: on the five console sessions the real step is 1.07-1.09 x DXY x k.
+PLAYER_STEP_MULT = float(os.environ.get("VSEARCH_PLAYER_STEP_MULT", "1.0"))
 FIRE_TICK_FIX = os.environ.get("VSEARCH_FIRE_TICK_FIX", "0") == "1"
 THREAT_SCALE_INJECT = None
 FIRE_SCALE_INJECT = None
@@ -347,7 +351,7 @@ def set_tick_scale(k: float) -> float:
         return TICK_SCALE
     TICK_SCALE = k
     for d, (x, y) in _DXY_NOMINAL.items():
-        DXY[d] = (x * k, y * k)
+        DXY[d] = (x * k * PLAYER_STEP_MULT, y * k * PLAYER_STEP_MULT)
     CLEAR_H_EFF = int(min(max(round(CLEAR_H / k), 3), 12))
     return k
 
