@@ -18,7 +18,9 @@ planner next to the heading choice it filters):
                        rules, hysteresis) after the ring is left until fewer than 3 grunts remain within 250 px.
   FSM_SWARM_EVADE (N)  early swarm evasion without a commitment: with >= N grunts within FSM_SWARM_EVADE_R px move
                        along the least blocked corridor (same score, tie to the current heading) instead of away
-                       from the single nearest grunt.
+                       from the single nearest grunt. FSM_SWARM_EVADE_STICK (default 0.4) is the corridor-cost
+                       charge per compass step away from the last evade heading; FSM_SWARM_EVADE_FIRE=1 fires
+                       along the corridor while a grunt stands in it.
 
 Planner space: pixels, y down; headings 1=N 2=NE 3=E 4=SE 5=S 6=SW 7=W 8=NW (clearance_planner.DXY).
 """
@@ -41,6 +43,8 @@ BREAKOUT_REPICKS = int(os.environ.get("FSM_BREAKOUT_REPICKS", "3"))
 BREAKOUT_DEV = int(os.environ.get("FSM_BREAKOUT_DEV", "1"))
 SWARM_EVADE = int(os.environ.get("FSM_SWARM_EVADE", "0"))
 SWARM_EVADE_R = float(os.environ.get("FSM_SWARM_EVADE_R", "110"))
+SWARM_EVADE_STICK = float(os.environ.get("FSM_SWARM_EVADE_STICK", "0.4"))
+SWARM_EVADE_FIRE = int(os.environ.get("FSM_SWARM_EVADE_FIRE", "0"))
 
 RING_R = 150.0
 LANE_LEN = 320.0
@@ -197,8 +201,10 @@ class Breakout:
             n, _ = swarm_stats(px, py, grunts, SWARM_EVADE_R)
             if n >= SWARM_EVADE:
                 costs = corridor_costs(px, py, grunts, hulks)
-                h = best_heading(costs, self.prev or mv, stick=0.4)
+                h = best_heading(costs, self.prev or mv, stick=SWARM_EVADE_STICK)
                 self.prev = h
+                if SWARM_EVADE_FIRE and lane_grunt(px, py, h, grunts):
+                    fr = h
                 self._count("evade_ticks")
                 self.mode = 2
                 return h, fr
