@@ -19,7 +19,10 @@ GAME = re.compile(r"\[lab\] game (\d+)/(\d+): maxW\s+(\d+)\s+score\s+(\d+)"
                   r"\s+deaths\s+(\d+)\s+steps\s+(\d+)")
 
 
-def completed_games(text, arm, port):
+def completed_games(text, arm, port, relaxed=False):
+    """relaxed: start-wave / max-waves episodes. A one-wave episode can legitimately be short or
+    score nothing, so the "zero score / fewer than 100 decisions" filter is off (the score-unit
+    and recovery checks stay)."""
     valid, rejected = {}, {}
     recovered = False
     for line in text.splitlines():
@@ -31,7 +34,7 @@ def completed_games(text, arm, port):
             key = f"{arm}-{port}-{g - 1}"
             if recovered:
                 rejected[key] = "recovery or subsequent restarted seed sequence"
-            elif score == 0 or steps < 100:
+            elif not relaxed and (score == 0 or steps < 100):
                 rejected[key] = "zero score or fewer than 100 decisions"
             elif score % 25:
                 rejected[key] = "invalid score: not a multiple of 25"
