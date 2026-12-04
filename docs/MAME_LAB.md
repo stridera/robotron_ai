@@ -332,3 +332,15 @@ Gondor recipe (used for all runs; verified bit-identical to minastirith): venv `
 (`mame_gym` identical to minastirith's by md5), `MAMELAB_DEV=~/robotron_wall_1113/dev`, a `pin_checkout.sh` export rsynced to `~/robotron_dec03/ck/`. Parity:
 20 seeds of the W30 ACT 4 base cell (seed base 20261203) rerun on gondor matched the stored minastirith episodes 20/20 (`same_games.py --strict`, game line, per-wave
 rows, walllogs). A knob-less B arm of the final code reproduced the stored base cells exactly (60 episodes on W30 and W40, paired difference 0.000).
+
+## Tick-scale injection (2026-12-03)
+
+The lab runs at k = 1 (one decision per nominal 66.7 ms tick); the console decides every 57-58 ms (k = 0.85-0.87). The lab cannot run the console's tick, but it can run the
+console's error: two lab-only switches reproduce the unit mistakes at a chosen factor. `mame_lab_pkg.py` copies the env vars onto the planner module
+(`cpl.THREAT_SCALE_INJECT`, `cpl.FIRE_SCALE_INJECT`); the bot reads them only when set, so the golden hash and every run without them are unchanged.
+
+* `LAB_THREAT_SCALE_INJECT=f`: the planner multiplies tracked threat velocities by f (the console does this with f = k). Use as `--b-env "LAB_THREAT_SCALE_INJECT=0.864"`.
+* `LAB_FIRE_SCALE_INJECT=f`: the fire side (`_alternate_fire` threat velocity, `_player_vel` division, laser-lead flight time) uses f where the console uses k.
+* The two are independent. The operator fixes are `VSEARCH_THREAT_TICK_FIX=1` and `VSEARCH_FIRE_TICK_FIX=1`; they override an injection.
+* Console ratios: `analysis_base4/tickscale_measure.py SESSION_DIR` (minastirith).
+* Paired runs: `run_ab.py --a-from <stored base> --b-port-offset N --b-env ...`; `killer_shift.py DIR [--band 5 25] [--per-wave]` shows which killers change.
