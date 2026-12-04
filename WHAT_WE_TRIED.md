@@ -564,9 +564,17 @@ Full screens (300 paired episodes): `FSM_SWARM_EVADE=6 FSM_SWARM_EVADE_R=150` W1
 `FSM_SWARM_EVADE=4 _R=150 _MODE=1 _H=8` W19 +0.27, W29 +0.18, W39 +0.31; fresh seeds: +0.24/+0.34/+0.32 and
 +0.19/+0.26/+0.32, first-10-s deaths down 2-17 points. Ordinary waves (W23, W30) are flat. **But natural games
 (300, ACT 8) lose NET** (−0.018 and −0.041 against −0.226): evasion is on for 14% / 27% of all ticks, overrides
-rescue and hunting, rescues per wave 7.53 → 7.44 / 7.09, score per wave 24.1k → 23.4k / 22.1k. Next idea, not
-tried (design budget spent): gate it on a real swarm (10+ grunts within 150 px, like an opening) so rescues and
-hunting survive on the other 85% of ticks. Numbers: `results/dec03/gruntopen/PROGRESS.md`.
+rescue and hunting, rescues per wave 7.53 → 7.44 / 7.09, score per wave 24.1k → 23.4k / 22.1k.
+
+**Gated version (same day).** `FSM_SWARM_EVADE_WAVE_NG=50` lets evade act only on a wave whose grunt count peaked at 50+
+(swarm waves start with 60-80, standard 35, brain 25-30; the latch is cleared by `brain.reset(new_wave=True)` and kept
+across deaths). On W23 and W30 the gated bot is identical to base episode by episode (240/240). Best setting
+`FSM_SWARM_EVADE=4 _R=150 _MODE=1 _H=8` + gate: single-wave deaths per wave W19/W29/W39 +0.26/+0.18/+0.29 (screen),
++0.19/+0.26/+0.35 (fresh seeds, all intervals above zero), W9 +0.04; economy (score/25000 − deaths) up everywhere.
+Natural games: ACT 8 (300) NET −0.004 [−0.023, +0.016], deaths on waves ending in 9 −0.23 [−0.38, −0.08];
+ACT 4 (746 paired games) NET −0.001 [−0.005, +0.002], deaths per wave −0.008 [−0.015, −0.002], on waves ending in 9
+−0.08 [−0.16, −0.01], evade on 7% of ticks. The saved lives are paid back in score (rescues and kills lost while
+steering): a real but small effect, NET-neutral. Numbers: `results/dec03/gruntopen/PROGRESS.md`.
 
 </details>
 
