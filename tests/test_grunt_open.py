@@ -323,6 +323,14 @@ class WaveGateTest(unittest.TestCase):
         self.assertEqual(self.bo.wave_max, 70)
         self.assertTrue(self.acts(40))                    # the respawn has fewer grunts: still gated open
 
+    def test_empty_ticks_of_a_death_do_not_open_a_new_wave(self):
+        self.acts(70)
+        for _ in range(3):
+            self.acts(0)                                  # death animation: no grunts reported
+        self.assertTrue(self.acts(40))                    # respawn with fewer grunts than the wave started with
+        self.assertEqual(self.bo.wave_max, 70)
+        self.assertNotIn("bo_wave_other_start", self.bo.stats)
+
     def test_new_wave_resets_the_latch(self):
         self.acts(70)
         for n in (30, 5, 0):
