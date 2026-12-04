@@ -23,6 +23,7 @@ from collections import deque
 os.environ.setdefault("MAME_RL_RESEED", "1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import labpaths                                                       # noqa: E402
+import startwave                                                      # noqa: E402
 import wallstats                                                      # noqa: E402
 # External dependencies (see docs/MAME_LAB.md): the MAME gym in robotron-rl, and
 # mame_score.py from the dev tree (~/Code/robotron, no git remote; NOT vendored).
@@ -86,7 +87,23 @@ def detections(ents, rng):
     return out
 
 
-def play_game(env, brain, arm, game_id, out_path, stepcap, rng, cap_wave):
+def dump_wave_state(env, path, game_id, kind, wave, h, ents, step):
+    """Authenticity dump (--dump-wave-state): the player-1 wave state block $BDE4-$BE71 (score,
+    lives, wave, the per-wave snapshot written by the ROM's $2B7C, the live difficulty
+    variables $BE5C-$BE67 and enemy counters), plus entity counts by type, as one JSON line.
+    Peeks only read memory between steps: they do not change the game."""
+    blk = startwave.peek(env._bridge, 0xBDE4, 0x8E)
+    cmos = startwave.peek(env._bridge, 0xCC00, 0x20)
+    names = {}
+    for _a, n, _x, _y in ents:
+        names[n] = names.get(n, 0) + 1
+    with open(path, "a") as f:
+        f.write(json.dumps(dict(game=game_id, kind=kind, wave=wave, lives=h["lives"], step=step,
+                                block=blk.hex(), cmos=cmos.hex(), ents=names)) + "\n")
+
+
+def play_game(env, brain, arm, game_id, out_path, stepcap, rng, cap_wave,
+              start_wave=0, max_waves=0, dump_path=None):
     env.reset()
     brain.reset()
     hist = deque(maxlen=K + 1)
@@ -95,9 +112,18 @@ def play_game(env, brain, arm, game_id, out_path, stepcap, rng, cap_wave):
     last_mv = 0
     h = parse_header(env._last_packet)
     prev_lives, prev_wave, prev_gs = h["lives"], h["wave"], h["game_state"]
+    if start_wave and prev_wave != start_wave:
+        raise RuntimeError(f"start-wave warp failed: the game is on wave {prev_wave}, wanted {start_wave}")
+    wave0 = prev_wave                                   # first played wave (1 unless --start-wave)
+    episode = bool(start_wave or max_waves)             # new-style per-wave fields only when asked for
     wave_deaths, wave_score0, wave_rescues = 0, h["score"], 0
+    wave_step0, wave_lives0, lives_pending = 0, prev_lives, True    # lives0 = header lives at the first in-play tick
+    saw_transition = h["game_state"] != 0     # the wave-clear screens (game_state != 0) were seen since the wave began
     deaths, max_wave, rows, steps = 0, prev_wave, [], 0
     prev_score = h["score"]
+    want_play_dump, done_waves = bool(dump_path), False
+    if dump_path:
+        dump_wave_state(env, dump_path, game_id, "start", prev_wave, h, packet_entities(env._last_packet), 0)
 
     def score_event(event):
         with open(out_path + '.score.log', 'a') as f:
@@ -105,11 +131,14 @@ def play_game(env, brain, arm, game_id, out_path, stepcap, rng, cap_wave):
     sm = ScoreMeasurement(prev_score, emit=score_event)
     RESCUE_VALUES = (1000, 2000, 3000, 4000, 5000)
 
-    def log_wave(w, score_now):
+    def log_wave(w, score_now, cleared=False):
         if w > 0:
-            rows.append({'t': round(time.time(), 2), 'game': game_id, 'arm': arm, 'wave': w,
-                         'deaths': wave_deaths, 'rescues': wave_rescues,
-                         'score': score_now - wave_score0, 'src': 'mame_lab_pkg'})
+            row = {'t': round(time.time(), 2), 'game': game_id, 'arm': arm, 'wave': w,
+                   'deaths': wave_deaths, 'rescues': wave_rescues,
+                   'score': score_now - wave_score0, 'src': 'mame_lab_pkg'}
+            if episode:       # per-wave episode fields (start-wave / max-waves runs only)
+                row.update(cleared=cleared, ticks=steps - wave_step0, lives0=wave_lives0)
+            rows.append(row)
 
     wall = wallstats.WallTracker(game_id)            # wall-death instrument (docs/MAME_LAB.md)
     save0 = dict(getattr(brain, 'save_stats', {}))   # FSM_SAVE_GRUNT counters at game start
@@ -117,6 +146,12 @@ def play_game(env, brain, arm, game_id, out_path, stepcap, rng, cap_wave):
         packet = env._last_packet
         h = parse_header(packet)
         ents = packet_entities(packet)
+        saw_transition = saw_transition or h["game_state"] != 0
+        if lives_pending and saw_transition and h["game_state"] == 0:
+            wave_lives0, lives_pending = h["lives"], False
+        if dump_path and want_play_dump and saw_transition and h["game_state"] == 0:   # first in-play tick of a wave
+            dump_wave_state(env, dump_path, game_id, "play", prev_wave, h, ents, steps)
+            want_play_dump = False
         hist.append(detections(ents, rng))
         px, py = _gxgy_to_pixel(h["player_x"], h["player_y"])
         if h["game_state"] == 0:
@@ -158,19 +193,29 @@ def play_game(env, brain, arm, game_id, out_path, stepcap, rng, cap_wave):
         prev_gs = gs
         prev_lives = lives
         if wave != prev_wave:
-            log_wave(prev_wave, score)
+            log_wave(prev_wave, score, cleared=True)
             prev_wave = wave
             wave_deaths, wave_score0, wave_rescues = 0, score, 0
+            wave_step0, wave_lives0, lives_pending = steps, lives, True
+            saw_transition = False
             max_wave = max(max_wave, wave)
+            if dump_path:
+                dump_wave_state(env, dump_path, game_id, "transition", wave, parse_header(env._last_packet),
+                                packet_entities(env._last_packet), steps)
+                want_play_dump = True
             wall.reset_run()
             brain.reset()                             # harness resets on wave change
             hist.clear()
             last_mv = 0
             if cap_wave and wave > cap_wave:
                 break
+            if max_waves and wave >= wave0 + max_waves:
+                done_waves = True                     # episode over; the next wave was never played
+                break
         if term or trunc:
             break
-    log_wave(prev_wave, sm.value)
+    if not done_waves:
+        log_wave(prev_wave, sm.value)
     st = getattr(brain, 'save_stats', {})
     wall.save = {k: v - save0.get(k, 0) for k, v in st.items() if v - save0.get(k, 0)}
     wall.write(out_path + wallstats.SUFFIX)
@@ -188,7 +233,31 @@ def main():
     ap.add_argument("--out", default=None)
     ap.add_argument("--stepcap", type=int, default=15000)
     ap.add_argument("--cap-wave", type=int, default=26)
+    ap.add_argument("--start-wave", type=int, default=0,
+                    help="first played wave (patched server warps there with the ROM's own wave-clear code; "
+                         "docs/MAME_LAB.md, Start-wave episodes). 0 = natural game from wave 1")
+    ap.add_argument("--start-lives", type=int, default=None,
+                    help="header 'lives' ($BDEC, spare men) while playing the first wave of a --start-wave game; "
+                         "default: the game's own (2). >= 2 gives the ROM's normal difficulty on waves 5-13")
+    ap.add_argument("--max-waves", type=int, default=0,
+                    help="end the episode once this many waves are completed after the first played wave "
+                         "(or on game over); 0 = play on")
+    ap.add_argument("--dump-wave-state", default=None, metavar="FILE",
+                    help="append the wave-state RAM block and entity counts at every wave start to FILE (authenticity checks)")
     args = ap.parse_args()
+    if args.start_wave and args.start_wave < 2:
+        ap.error("--start-wave must be >= 2 (wave 1 is the normal game)")
+    if args.start_lives is not None and not args.start_wave:
+        ap.error("--start-lives needs --start-wave")
+    patched_server = None
+    if args.start_wave or args.dump_wave_state:
+        import tempfile
+        import mame_bridge
+        fd, patched_server = tempfile.mkstemp(prefix="robotron_server_sw_", suffix=".lua")
+        os.close(fd)
+        startwave.write_patched_server(mame_bridge.LUA_SCRIPT, patched_server)
+        mame_bridge.LUA_SCRIPT = patched_server
+        os.environ.update(startwave.start_env(args.start_wave, args.start_lives))
     # Console wiring (cli.py): lag/lead from config, coaster on for vision.
     brain = brain_mod.ChampionBrain(lag_ticks=LAG, player_lead_ticks=LEAD,
                                     vel_ema_alpha=VEL_ALPHA, use_coaster=True)
@@ -205,16 +274,22 @@ def main():
           f"act_frames={ACT_FRAMES} drop={DROP} pdrop={PDROP} noise={NOISE} lead={LEAD} lag={LAG} "
           f"| planner danger={cpl.CLEAR_DANGER} margin={cpl.CLEAR_MARGIN} fireplan={cpl.FIREPLAN} "
           f"fire_alt={cpl.FIRE_ALT}@{cpl.FIRE_ALT_R} -> {out}", flush=True)
-    waves, t0 = [], time.time()
-    for g in range(args.games):
-        gid = f"{args.arm}-{args.port}-{g}"
-        mw, sc, d, steps = play_game(env, brain, args.arm, gid, out, args.stepcap, rng, args.cap_wave)
-        waves.append(mw)
-        print(f"[lab] game {g + 1}/{args.games}: maxW {mw:3d}  score {sc:7d}  deaths {d:2d}  "
-              f"steps {steps:5d}  ({(time.time() - t0) / (g + 1):.0f}s/game)", flush=True)
-    print(f"[lab] {args.arm}: mean maxW {np.mean(waves):.2f}  median {np.median(waves):.0f}  "
-          f"games {len(waves)}", flush=True)
-    env.close()
+    try:
+        waves, t0 = [], time.time()
+        for g in range(args.games):
+            gid = f"{args.arm}-{args.port}-{g}"
+            mw, sc, d, steps = play_game(env, brain, args.arm, gid, out, args.stepcap, rng, args.cap_wave,
+                                         start_wave=args.start_wave, max_waves=args.max_waves,
+                                         dump_path=args.dump_wave_state)
+            waves.append(mw)
+            print(f"[lab] game {g + 1}/{args.games}: maxW {mw:3d}  score {sc:7d}  deaths {d:2d}  "
+                  f"steps {steps:5d}  ({(time.time() - t0) / (g + 1):.0f}s/game)", flush=True)
+        print(f"[lab] {args.arm}: mean maxW {np.mean(waves):.2f}  median {np.median(waves):.0f}  "
+              f"games {len(waves)}", flush=True)
+        env.close()
+    finally:
+        if patched_server:
+            os.unlink(patched_server)
 
 
 if __name__ == "__main__":

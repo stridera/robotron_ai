@@ -18,6 +18,7 @@ $PY tools/mamelab/run_ab.py --help
 | `tools/mamelab/ab_stats.py` | mean wave, d/w, NET, paired B-A difference with 95% bootstrap CI (stdlib only) |
 | `tools/mamelab/labpaths.py` | the configurable paths (table below) |
 | `tools/mamelab/pin_checkout.sh` | `git archive` a rev into the pinning dir and print the path for `--checkout` |
+| `tools/mamelab/startwave.py`, `wave_stats.py`, `startwave_table.py`, `wavestate_compare.py`, `same_games.py` | start-wave episodes: patched server, per-wave statistics, base table, authenticity diff, "same games" check (section "Start-wave episodes") |
 | `tools/analyze_collision_mame.py` | validity filter + W5-25 band; shared with `run_collision_mame_fresh.py`, imported by run_ab and ab_stats |
 | `~/Code/robotron/mame_lab.py` | the OLD ("legacy") lab loop, driven by `tools/run_collision_mame_fresh.py` |
 
@@ -187,3 +188,127 @@ N=48/arm gives NET CI half-width ~0.08, wave CI half-width ~1.5-3. N=300/arm: NE
   and to the Nov 13 base arm for every trial (wave, score, deaths, steps), so that 300-game base was reused for the
   whole Nov 26-27 screen (`results/nov26/act8_s1/<arm>/w1`).
 
+
+## Start-wave episodes (2026-12-03)
+
+Natural lab games rarely get past wave 20, so waves 29/39 and the deep brain waves could not be tested. `run_ab.py` (and
+`mame_lab_pkg.py`) now take:
+
+| flag | meaning |
+|---|---|
+| `--start-wave N` | the first played wave is N (>= 2); enemy counts and every per-wave difficulty variable are the ROM's own for wave N |
+| `--start-lives K` | header `lives` ($BDEC, spare men) while playing the first wave; default = the game's own (2). Use `9` to make deaths per wave practically uncensored |
+| `--start-lives-dist JSON` | instead of K: lives drawn per trial from `{lives: weight}` (string or file), e.g. what natural games hold on that wave |
+| `--max-waves K` | end the episode when K waves are completed after the first played wave, or on game over. `--start-wave 19 --max-waves 1` = "wave 19 until cleared or dead" |
+| `--dump-wave-state` | per game `<stem>.wavestate`: RAM block $BDE4-$BE71 and entity counts at each wave start (authenticity checks) |
+
+`--cap-wave` defaults to 0 (off) with `--start-wave`. Per-wave rows in `<stem>.jsonl` get `cleared`, `ticks` (decision ticks on the
+wave, 15 per game second) and `lives0` (header lives at the first in-play tick) when `--start-wave` or `--max-waves` is used; without
+those flags the output files are byte-for-byte what they were. Episode mode skips the project summary (W5-25 band); read it with
+`wave_stats.py`. `completed_games` is told not to reject short or zero-score episodes (a one-wave episode can be both).
+
+```bash
+$PY tools/mamelab/wave_stats.py <results dir> [--waves 19] [--console ~/robotron_box/analysis_base4/out/console_perwave.json]
+```
+Per wave and arm: games, deaths per wave with a 95% bootstrap interval (games resampled), share cleared, mean game seconds, top 3
+killers (nearest non-family entity at each death, from the walllog); with two arms the paired A-B deaths-per-game difference with
+a bootstrap interval. `startwave_table.py` builds the markdown table of the base runs; `same_games.py` compares two result
+dirs game by game (the "bit-identical" check); `wavestate_compare.py` is the authenticity diff.
+
+Paired single-wave A/B (copy this; seed base 20261203 is the one the base numbers use):
+```bash
+CK=$(tools/mamelab/pin_checkout.sh main)
+$PY tools/mamelab/run_ab.py --lab pkg --checkout "$CK" --games 300 --workers 6 --act-frames 8 --seed-base 20261203 \
+  --prefix w19_myknob --a-name base --b-name knob --b-env FSM_SOMETHING=1 \
+  --start-wave 19 --start-lives 9 --max-waves 1 --port-base 40000
+$PY tools/mamelab/wave_stats.py ~/Code/robotron_data/mamelab/results/w19_myknob
+```
+(use `--only-a` once, then `--a-from <that dir>` for later arm Bs; a start-wave A must be rerun with the same flags). An episode takes
+2-10 s, so 300 per arm is minutes, not half an hour. Pick ports away from other batches (arm B = base + 2000).
+
+### What is poked, and why it is the ROM's own wave N
+
+The MAME gym only knows the wave-1 boot state. `startwave.py` writes a patched copy of `robotron_server.lua` (exact string
+substitution; it refuses to patch a changed original) into a temp file per game; `mame_lab_pkg.py` points `mame_bridge.LUA_SCRIPT`
+at it. Without `--start-wave`/`--dump-wave-state` the original server is used untouched. After `reset` (wave 1, in play) the patched
+server waits for 20 consecutive frames with `game_state` $9859 = 0 and wave $BDED = 1, then writes, in one frame:
+
+* `$BDED` (wave) = N-1; `$BDEC` (spare men) = K if asked;
+* `$BE68 $BE6E $BE6F $BE70 $BE71 $ED` = 0 (live grunts, brains, spheroids, quarks, tanks, enforcers: the six terms the wave-clear
+  task `$2A73` adds up);
+* `$BDE8-$BDEB` (score needed for the next extra man, 4 BCD bytes) = score + a random 25..25,000 points. A natural game reaches
+  wave N at a random place between two 25,000-point thresholds; a poked one sits at score ~0, which would otherwise make in-wave
+  bonus men rarer than natural.
+
+The ROM's wave-clear task (`$2A8D`, every 15 frames) then sees no enemies and runs its normal code: `INC $BDED` (-> N), `INC` men,
+`JSR $2B7C` (INITIALISE_SETTINGS_AND_OBJECT_COUNTS: looks up the 12 difficulty variables and 10 object counts for wave N, with the
+"wave > 40: subtract 20" rule, into the snapshot $BDEE-$BE03), frees all objects, then the normal wave start (`$27A3`, `BEGIN_WAVE`
+`$2826` copies the snapshot to $BE5C-$BE71 and spawns). The server replies to the reset the first frame `$BDED` = N, so the lab
+sees the wave transition exactly as it sees a natural one. Nothing about wave N's contents is written by the lab.
+
+### Authenticity evidence
+
+*No new flag*: the first 10 seeds of the stored Nov 13 base arm (seed base 20261113, ACT 8) rerun with the new code and none of the new
+flags (original server): game line, per-wave rows and walllogs identical to the stored files for 10/10 trials (`same_games.py --strict`);
+with the patched server and `--dump-wave-state` on, 100/100 trials are identical too.
+
+*RAM*: 100 natural games (seed base 20261113, ACT 8, dumps at every wave change and at the first in-play tick) against 300 poked
+episodes each for waves 9 and 19 (`wavestate_compare.py`, files under `results/dec03/startwave/auth/`). The 22-cell snapshot
+$BDEE-$BE03 (12 difficulty variables, object counts) is identical in every sample, natural and poked; the live copy $BE5C-$BE71
+and the entity counts by type at the first in-play tick match too (only the family counters can differ, a human already dead on the
+first tick, in both groups). Both equal the ROM tables read straight from the disassembly (difficulty tables $2C20 + 43k, count tables
+$2E24...), so the match is not just poked-equals-poked. Difference by history only: score, next-extra-man threshold, lives (below).
+
+*Statistics* (ACT 8, 300 episodes, `--start-lives-dist` = the header lives natural base games hold on that wave): wave 9 poked
+1.60 deaths [1.48, 1.70], cleared 81%, killers Grunt 53% / EnforcerBullet 39% vs natural (255 games) 1.58 [1.47, 1.69], 83%, Grunt 52% /
+EnforcerBullet 42%; wave 19 poked 2.11 [1.97, 2.24], cleared 58%, Grunt 65% vs natural (53 games) 1.91 [1.62, 2.21], 57%, Grunt 71%.
+With one fixed lives value instead of the natural mix the numbers were 1.82 (4 lives) and 2.14 (3 lives): the natural mix holds
+1 or 2 spare men in 32% (wave 9) and 45% (wave 19) of games and a game cannot die more often than it has men, so deaths per
+wave depend on lives; match the mix when comparing with natural numbers, use `--start-lives 9` to compare arms.
+
+### What depends on history, not on the wave number (ROM check, `robomame.asm`)
+
+* **Lives** (the only adaptive difficulty that touches these waves). `$2B7C`: the CMOS difficulty here is 3 (`$CC14`, "easier than
+  recommended 5"), and in that case waves 5-13 use the *easier* difficulty column unless the player has >= 3 men after the wave-clear
+  man (`INC $BDEC` at `$2A9A`, i.e. header lives >= 2 while playing the previous wave); from wave 14 on the normal column is always used.
+  Seen in the dumps: wave 9 with header lives 1 gets grunt delay 17, hulk speed 7, ... instead of 15, 6, ... in both natural and poked
+  games. Waves 9, 19, 29... otherwise differ not at all; a poked wave 9 with `--start-lives 1` is the "easy" wave 9, with `>= 2` the normal one.
+* "Bozo mode" (`$2B0B`) only touches waves 1-4. Within a wave the grunt speed ramps up as grunts die (`$2AC7`); that is wave play, not history.
+* Score: extra man every 25,000 points (CMOS `$CC00`), handled above. Score does not otherwise change difficulty.
+* The wave-start safe rectangle freezes at the wave-6 size from wave 10 on (`$3903`); the same for natural and poked.
+
+### Base arm, single-wave episodes (default bot, no knobs; 2026-12-03)
+
+300 episodes per cell, `--start-wave N --start-lives 9 --max-waves 1`, seed base 20261203, results in
+`~/Code/robotron_data/mamelab/results/dec03/startwave/base/act{8,4}/w<N>` (table: `base/TABLE.md`, `PROGRESS.md` beside it). Deaths per wave
+with 95% bootstrap interval; console = `analysis_base4/out/console_perwave.json` (100 console games, reconstructed deaths per wave,
+games that reached the wave in brackets; the console games hold whatever lives they have, so it is censored by lives, the lab cell is not).
+Seconds = game seconds from the wave start to its end (death animations included). Killers = nearest non-family entity at each death (ACT 4 shown; ACT 8 is the same top 3 within a few points).
+
+| wave | ACT 8 deaths/wave | ACT 4 deaths/wave | console (n) | cleared ACT 8 / 4 | mean s ACT 8 / 4 | top 3 killers (ACT 4) |
+|---|---|---|---|---|---|---|
+| 9 | 1.75 [1.64, 1.86] | 1.49 [1.37, 1.60] | 1.21 (100) | 99% / 100% | 25 / 23 | Grunt 49%, EnforcerBullet 41%, Hulk 6% |
+| 19 | 2.64 [2.49, 2.79] | 2.26 [2.12, 2.40] | 1.39 (99) | 100% / 100% | 29 / 28 | Grunt 61%, EnforcerBullet 30%, Hulk 5% |
+| 29 | 3.47 [3.32, 3.63] | 2.95 [2.79, 3.12] | 1.81 (89) | 100% / 100% | 35 / 33 | Grunt 66%, EnforcerBullet 21%, Hulk 4% |
+| 39 | 4.06 [3.88, 4.24] | 3.68 [3.51, 3.86] | 2.47 (53) | 99% / 100% | 39 / 38 | Grunt 67%, EnforcerBullet 18%, Hulk 8% |
+| 25 | 1.90 [1.82, 1.99] | 1.60 [1.51, 1.69] | 1.37 (95) | 100% / 100% | 33 / 32 | CruiseMissile 63%, Grunt 12%, EnforcerBullet 11% |
+| 30 | 2.24 [2.14, 2.34] | 1.81 [1.73, 1.90] | 1.49 (84) | 100% / 100% | 35 / 33 | CruiseMissile 60%, Grunt 17%, Electrode 6% |
+| 35 | 2.97 [2.87, 3.08] | 2.50 [2.40, 2.60] | 1.82 (70) | 100% / 100% | 40 / 38 | CruiseMissile 55%, Grunt 21%, TankShell 5% |
+| 40 | 3.06 [2.96, 3.16] | 2.72 [2.61, 2.82] | 2.20 (41) | 100% / 100% | 42 / 40 | CruiseMissile 52%, Grunt 29%, Hulk 4% |
+
+Both ACT settings are 1.2-1.9 times the console's deaths per wave on these waves. ACT 4 is closer (mean ratio 1.37, RMS gap 0.75
+deaths against 1.60 and 1.12 for ACT 8) and its shape across the eight waves is as good (Pearson 0.92 against 0.90), so ACT 4 tracks the console better here,
+as it does for the wave numbers of natural games (above). Grunt-swarm waves (9, 19, 29, 39) are grunt deaths (47-67%), the brain waves
+(25, 30, 35, 40) are cruise-missile deaths (52-64% at ACT 4). Deaths per wave rise with depth in both groups, the swarm waves faster.
+Two caveats the table cannot remove: only waves 9 and 19 have a natural lab counterpart to check against (above), and the console
+numbers are censored by lives while these are not.
+
+### Caveats
+
+* The lab (env.step) ends a game when the header lives reaches 0, which is the *start* of the last life: a default game plays 2 lives
+  (header 2) not 3. This predates the start-wave work, is the same for natural and poked games, and is why `--start-lives` counts header
+  lives. Console games play all of their lives.
+* Episodes start with score ~0, the player's weapons/rescue chain fresh, and the bot's tracker empty, as at any wave change.
+* One-wave episodes cannot show anything that needs several waves (e.g. lives gained on earlier waves); that is the point.
+* Deaths per wave are conditional on lives: 9 header lives make censoring negligible for these waves; the natural-mix runs above are the
+  comparison with natural lab games.
