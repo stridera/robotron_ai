@@ -19,6 +19,7 @@ $PY tools/mamelab/run_ab.py --help
 | `tools/mamelab/labpaths.py` | the configurable paths (table below) |
 | `tools/mamelab/pin_checkout.sh` | `git archive` a rev into the pinning dir and print the path for `--checkout` |
 | `tools/mamelab/startwave.py`, `wave_stats.py`, `startwave_table.py`, `wavestate_compare.py`, `same_games.py` | start-wave episodes: patched server, per-wave statistics, base table, authenticity diff, "same games" check (section "Start-wave episodes") |
+| `tools/mamelab/trace_ep.py`, `signature.py`, `abreport.py`, `abtable.py` | opening statistics (2026-12-03): `LAB_TRACE=1` (via `--env`) writes a per-tick trace `<stem>.jsonl.trace`; `signature.py DIR` = deaths in the first 10 s of a life, reversals/s, net displacement at 1 s and 3 s, death position class and killer bearing; `abreport.py DIR` = paired deaths / score / lives economy (score/25000 - deaths) with intervals plus the same opening numbers per arm; `abtable.py STAGE` = one line per setting and wave. `run_ab.py --b-port-offset N` moves arm B's ports (default 2000) so several B-only batches can share one `--a-from` base |
 | `tools/analyze_collision_mame.py` | validity filter + W5-25 band; shared with `run_collision_mame_fresh.py`, imported by run_ab and ab_stats |
 | `~/Code/robotron/mame_lab.py` | the OLD ("legacy") lab loop, driven by `tools/run_collision_mame_fresh.py` |
 
