@@ -26,10 +26,10 @@ planner next to the heading choice it filters):
                        Gate: FSM_SWARM_EVADE_WAVE_NG = G > 0 lets evade act only on a latched swarm wave, one on
                        which the most grunts seen at once (counted over ALL grunts, before the FSM's nearest-10
                        cap) is >= G; ROM waves: grunt swarms start with 60-80, standard waves 35, brain waves
-                       25-30, so 50 separates them. The latch resets when a wave starts (grunts jump by more than
-                       WAVE_RISE over the last non-empty tick: grunts never appear mid wave, and the empty ticks of a death
-                       animation are ignored) and survives deaths and
-                       respawns within the wave, so ChampionBrain.reset() does not clear it.
+                       25-30, so 50 separates them. The latch is cleared by reset(new_wave=True) (the harness calls it on a wave
+                       change; a plain reset() counts as one) and survives reset(new_wave=False), which the harness
+                       calls on a death within the wave. (An earlier version detected a new wave from a jump in the
+                       grunt count; the empty ticks of a death animation fooled it, so the latch closed at respawns.)
                        FSM_SWARM_EVADE_RELEASE = K > 0 stops evade once K or fewer grunts remain, returning the
                        end of the wave to normal rescue and hunting.
 
@@ -64,8 +64,6 @@ SWARM_EVADE_MODE = int(os.environ.get("FSM_SWARM_EVADE_MODE", "0"))
 SWARM_EVADE_H = int(os.environ.get("FSM_SWARM_EVADE_H", "6"))
 SWARM_EVADE_WAVE_NG = int(os.environ.get("FSM_SWARM_EVADE_WAVE_NG", "0"))
 SWARM_EVADE_RELEASE = int(os.environ.get("FSM_SWARM_EVADE_RELEASE", "0"))
-WAVE_RISE = 10               # grunts more than the previous tick's count (and at least WAVE_MIN) = a new wave began
-WAVE_MIN = 15
 SIM_CONTACT_R = 24.0         # px: grunt-to-player distance that counts as a contact in the simulated risk
 SIM_MAX = 40                 # nearest threats simulated
 
@@ -221,11 +219,12 @@ class Breakout:
 
     def __init__(self, stats=None):
         self.stats = {} if stats is None else stats      # the brain passes its lab counters (keys get a bo_ prefix)
-        self.wave_max = 0      # latched: most grunts seen at once this wave (survives reset(), see the gate comment)
-        self.last_n = 0        # grunts seen on the previous tick
+        self.wave_max = 0      # latched: most grunts seen at once this wave (survives reset(new_wave=False))
         self.reset()
 
-    def reset(self):
+    def reset(self, new_wave=True):
+        if new_wave:
+            self.wave_max = 0                              # FSM_SWARM_EVADE_WAVE_NG latch: a new wave starts afresh
         self.active = False
         self.h0 = 0
         self.age = 0
@@ -238,11 +237,6 @@ class Breakout:
 
     def swarm_wave(self, n_all):
         """Update the per-wave grunt latch with this tick's grunt count; True when the wave is a swarm wave."""
-        if n_all > 0:                                      # empty ticks (death animation, wave screens) say nothing
-            if n_all > self.last_n + WAVE_RISE and n_all >= WAVE_MIN:
-                self.wave_max = 0                          # a new wave has started
-                self._count("wave_swarm_start" if n_all >= SWARM_EVADE_WAVE_NG else "wave_other_start")
-            self.last_n = n_all
         self.wave_max = max(self.wave_max, n_all)
         return self.wave_max >= SWARM_EVADE_WAVE_NG
 

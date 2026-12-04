@@ -351,15 +351,16 @@ class ChampionBrain:
         if debug:
             print(f"[brain] evolved params loaded from {os.path.basename(p)}")
 
-    def reset(self):
-        """Clear cross-tick state (call on death / wave change)."""
+    def reset(self, new_wave=True):
+        """Clear cross-tick state (call on death / wave change). new_wave=False on a death WITHIN the wave: only
+        FSM_SWARM_EVADE_WAVE_NG's per-wave grunt latch keeps its value (a plain reset() counts as a new wave)."""
         self.vt.reset()
         if self.coaster is not None:
             self.coaster.reset()
         self.last_mv = 0
         self._save_reset()
         cp.reset_wall_state()                 # FSM_WALL_LEAVE dwell / leaving mode
-        self.breakout.reset()                 # grunt-opening knobs: forget the committed corridor
+        self.breakout.reset(new_wave)         # grunt-opening knobs: forget the committed corridor (and the wave latch on a new wave)
         cp.reset_dither_state()               # VSEARCH_ANTI_DITHER: forget the last heading
 
     def _save_reset(self):
