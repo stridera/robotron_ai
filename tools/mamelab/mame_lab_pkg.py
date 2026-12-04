@@ -281,6 +281,9 @@ def main():
     env = MameRobotronEnv(rank=0, base_port=args.port, frameskip=FRAMESKIP,
                           reset_pool=[0], obs_mode="slot")
     from robotron_ai.engine import clearance_planner as cpl
+    for _var, _attr in (("LAB_THREAT_SCALE_INJECT", "THREAT_SCALE_INJECT"), ("LAB_FIRE_SCALE_INJECT", "FIRE_SCALE_INJECT")):
+        if os.environ.get(_var):      # lab-only: commit the console's double tick scaling at this factor (docs/MAME_LAB.md)
+            setattr(cpl, _attr, float(os.environ[_var]))
     print(f"[lab] PKG brain={brain_mod.__file__} arm={args.arm} port={args.port} K={K} comp={COMP} "
           f"act_frames={ACT_FRAMES} drop={DROP} pdrop={PDROP} noise={NOISE} lead={LEAD} lag={LAG} "
           f"| planner danger={cpl.CLEAR_DANGER} margin={cpl.CLEAR_MARGIN} fireplan={cpl.FIREPLAN} "

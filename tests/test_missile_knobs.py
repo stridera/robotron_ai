@@ -30,6 +30,8 @@ def _off():
     fsm.MISSILE_FIRE_R = 0.0
     cp.MISSILE_W = 1.6
     cp.THREAT_TICK_FIX = False
+    cp.FIRE_TICK_FIX = False
+    cp.THREAT_SCALE_INJECT = cp.FIRE_SCALE_INJECT = None
 
 
 class Base(unittest.TestCase):
@@ -46,7 +48,7 @@ class RegistryTest(unittest.TestCase):
         for k, d in (("FSM_MISSILE_LANE_R", "0"), ("FSM_MISSILE_FIRE_R", "0"), ("FSM_MISSILE_STALL", "0"),
                      ("VSEARCH_THREAT_TICK_FIX", "0"), ("FSM_MISSILE_LANE_W", "10"), ("FSM_MISSILE_STALL_N", "3"),
                      ("FSM_MISSILE_STALL_R", "150"), ("VSEARCH_W_MISSILE", "1.6"), ("FSM_MISSILE_LANE_GAP", "0"),
-                     ("FSM_MISSILE_LANE_URGENT", "0"), ("FSM_MISSILE_LANE_EMPTY", "0"), ("VSEARCH_MISSILE_STRAIGHT", "0")):
+                     ("FSM_MISSILE_LANE_URGENT", "0"), ("FSM_MISSILE_LANE_EMPTY", "0"), ("VSEARCH_FIRE_TICK_FIX", "0"), ("VSEARCH_MISSILE_STRAIGHT", "0")):
             self.assertEqual(knobs.REGISTRY[k][0], d)
         self.assertEqual((mk.LANE_R, mk.STALL_TICKS, fsm.MISSILE_FIRE_R, cp.MISSILE_W, cp.THREAT_TICK_FIX),
                          (0.0, 0, 0.0, 1.6, False))
@@ -298,6 +300,51 @@ class ModelKnobsTest(Base):
         cp.MISSILE_STRAIGHT = 4
         cp._clearance_search_impl(sp, 3, 3)
         self.assertEqual(base, list(cp.LAST_CLR))
+
+    def test_threat_injection_commits_the_console_error_in_a_k1_lab(self):
+        sp = [P, _missile(400, 250, -10.0, 0.0), (300.0, 150.0, "Grunt", 0.0, 0.0)]
+        cp._clearance_search_impl(sp, 3, 3)
+        base = list(cp.LAST_CLR)
+        cp.THREAT_SCALE_INJECT = 0.864                         # lab k = 1: threats x 0.864 against a correct player
+        cp._clearance_search_impl(sp, 3, 3)
+        inj = list(cp.LAST_CLR)
+        self.assertNotEqual(base, inj)
+        cp.set_tick_scale(0.864)                                # the same sim as the real console error at k = 0.864 ...
+        cp.THREAT_SCALE_INJECT = None
+        cp._clearance_search_impl(sp, 3, 3)
+        self.assertEqual(len(cp.LAST_CLR), 8)
+        cp.set_tick_scale(1.0)
+        cp.THREAT_SCALE_INJECT = 1.0                            # injection 1.0 = off
+        cp._clearance_search_impl(sp, 3, 3)
+        self.assertEqual(base, list(cp.LAST_CLR))
+
+    def test_injection_is_overridden_by_the_fix(self):
+        sp = [P, _missile(400, 250, -10.0, 0.0)]
+        cp._clearance_search_impl(sp, 3, 3)
+        base = list(cp.LAST_CLR)
+        cp.THREAT_SCALE_INJECT = 0.7
+        cp.THREAT_TICK_FIX = True
+        cp._clearance_search_impl(sp, 3, 3)
+        self.assertEqual(base, list(cp.LAST_CLR))
+
+    def test_fire_side_units(self):
+        b = self.b
+        b.last_mv = 3
+        cp.set_tick_scale(0.864)
+        try:
+            vx_today = b._player_vel()[0]                      # px per NOMINAL tick: DXY / k
+            self.assertAlmostEqual(vx_today, 9.5, places=6)
+            cp.FIRE_TICK_FIX = True
+            self.assertAlmostEqual(b._player_vel()[0], 9.5 * 0.864, places=6)     # per decision tick
+            self.assertAlmostEqual(b._laser_ppt(), brain_mod.LASER_PX_PER_TICK * 0.864)
+            self.assertEqual(cp.fire_k(), 1.0)
+        finally:
+            cp.set_tick_scale(1.0)
+        cp.FIRE_TICK_FIX = False
+        self.assertEqual(b._laser_ppt(), brain_mod.LASER_PX_PER_TICK)
+        cp.FIRE_SCALE_INJECT = 0.864                            # lab k = 1: console-like errors
+        self.assertAlmostEqual(b._player_vel()[0], 9.5 / 0.864, places=6)
+        self.assertAlmostEqual(b._laser_ppt(), brain_mod.LASER_PX_PER_TICK / 0.864)
 
     def test_last_clr_is_none_without_threats(self):
         cp._clearance_search_impl([P], 3, 3)
