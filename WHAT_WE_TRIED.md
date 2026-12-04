@@ -841,11 +841,64 @@ because holding a direction fires every 8 frames and the alternation was already
 (14 commitments per episode) but in 70% of the stalled swarm ticks no free heading exists (35-51 "no free heading" events per episode), and the stalls it breaks do not
 become fewer deaths. Every perturbation costs about 0.1 deaths on W30 (all 15 arms; the null run reproduces base exactly), which says the base is on a flat optimum there.
 
-**The tick-scale question (answer: yes, 11-14% slow on the console).** The tracker's velocities are px per decision tick (consecutive samples), the planner step is
-one decision tick (the player moves DXY x k per step, k = measured tick / 66.7 ms = 0.859-0.869 in the Nov 27-28 sessions), but `_clearance_search_impl` also multiplies
-every threat velocity by k. Console traces (`decisions.jsonl.gz`, 3,900 straight missile tracks per session): median real step 8.5 px per tick against a tracked speed of 8.85
-(ratio 0.97-0.98), so the planner moves a missile 0.859 x 8.85 = 7.6 px per step, 89% of the real step. In the lab k = 1, so the lab cannot show it. The fix is
-`VSEARCH_THREAT_TICK_FIX=1` (default off); it is unvalidated because MAME cannot run a 57 ms decision tick.
+**The tick-scale question (answer: yes; threats are 14-16% slow in the planner on the console).** The tracker's velocities are px per decision tick (consecutive samples),
+the planner step is one decision tick (the player moves DXY x k per step, k = measured tick / 66.7 ms = 0.853-0.874 over five base/conf20 sessions), but
+`_clearance_search_impl` (`engine/clearance_planner.py:506`) also multiplies every threat velocity by k. In the lab k = 1, so the lab cannot show it. The fix is
+`VSEARCH_THREAT_TICK_FIX=1` (default off), unvalidated on the console because MAME cannot run a 57 ms decision tick. (The first estimate above, "89% of the real step",
+used a tracked speed that was not the planner's; the five-session measurement below replaces it.)
+
+**Tick-scale audit and injection (Dec 3, second pass).**
+Audit, one line per use (units: the tracker and `ProjectileCoaster` give px per DECISION tick; DXY x k is px per decision tick; the laser, 56 px, is per NOMINAL tick):
+
+| where | quantity | right on the console (k 0.86)? | error | knob |
+|---|---|---|---|---|
+| `clearance_planner.py:506` | threat velocity x k, per-decision-tick velocity on a per-decision-tick step | no, should be x1 | threats 0.84-0.86 of real (grunts 0.79) | `VSEARCH_THREAT_TICK_FIX=1` |
+| `clearance_planner.py:591` (`_alternate_fire`) | threat velocity x k in the fire-lane block test | no, should be x1 | same 14% | `VSEARCH_FIRE_TICK_FIX=1` |
+| `brain.py:377` (`_player_vel`) | DXY (px per decision tick) / k, compared with per-decision-tick threat velocity | no, should be /1 | player 1/k = 16% fast against threats | `VSEARCH_FIRE_TICK_FIX=1` |
+| `brain.py:451-485` (`_laser_ppt`, lead `v*d/56`) | flight time d/56 nominal ticks applied to a per-decision-tick velocity | no, needs d/(56 k) | lead 16% too long | `VSEARCH_FIRE_TICK_FIX=1` |
+| `clearance_planner.py:354` (`set_tick_scale`, DXY x k) | player step per decision tick | right in k, but the real step is 1.06-1.10 x DXY x k | player 8% faster than modelled (k is the median tick, the player covers distance per mean tick) | `VSEARCH_PLAYER_STEP_MULT=1.08`, not part of the fix |
+| `clearance_planner.py:359-362` (`_spd`) and the `_spd(...)` calls in `:388-424` | speed clamps in nominal px per tick, x k | yes, a clamp on a per-decision-tick speed | none | none needed |
+| `clearance_planner.py:355` (`CLEAR_H / k`), `:531` (`WALL_H / k`) | horizons in steps from times | yes, a time over a longer step count | none | none needed |
+
+Console measurement (`analysis_base4/tickscale_measure.py`, 150,000 ticks per session, straight 12-tick chains, ratio = planner step k x |v| over the real step per decision tick, median with bootstrap interval; 5 sessions):
+
+| class | chains/session | planner / real step | tracked v / real |
+|---|---|---|---|
+| CruiseMissile | 145-231 | 0.844-0.877 (CI half-width 0.01) | 0.99-1.01 |
+| EnforcerBullet | 1,275-1,665 | 0.832-0.856 | 0.98 (tracker 2% low) |
+| TankShell | 370-469 | 0.842-0.872 | 1.00 |
+| Hulk | 50,000-54,000 | 0.832-0.852 | 0.97-0.98 |
+| Grunt | 26,000-27,600 | 0.786-0.801 | 0.92 (tracker 8% low) |
+| player: real step / (DXY x k) | 650-760 runs | 1.062-1.097 (CI +/-0.005) | |
+
+For projectiles and hulks the error is k (within 1-3%); k_applied was 0.853-0.874. The tracker itself is right for projectiles (per decision tick). Grunts are another 8% low
+(the EMA of their jittery steps), which is the same in the lab and not a unit error. The fix makes projectile steps right and leaves grunts 8% slow and the player 8% under-modelled.
+
+Injection in the lab (`LAB_THREAT_SCALE_INJECT=f`, `LAB_FIRE_SCALE_INJECT=f`, see `docs/MAME_LAB.md`): arm A = the correct lab, arm B = the error injected. The loss from
+injecting the error estimates what the console gains from the fix. Natural games (300, ACT 8, seed 20261113, A = stored base, band W5-25, NET = score/25000 - deaths per wave):
+
+| B arm | deaths/wave diff | NET diff | what moves |
+|---|---|---|---|
+| threat x 0.864 | +0.025 [+0.001, +0.049] | -0.018 [-0.042, +0.006] | "other" killers +0.020 [+0.004, +0.036]; projectiles +0.006 |
+| threat x 0.75 | +0.046 [+0.019, +0.073] | -0.035 [-0.061, -0.008] | other +0.024; projectiles +0.023 [-0.006, +0.052] |
+| threat x 0.93 | +0.022 [-0.001, +0.045] | -0.033 [-0.056, -0.009] | CruiseMissile +0.009; other +0.015 |
+| fire x 0.864 | +0.010 [-0.013, +0.033] | -0.019 [-0.041, +0.003] | nothing |
+| threat + fire x 0.864 | +0.021 [-0.004, +0.046] | -0.016 [-0.042, +0.010] | other +0.020; CruiseMissile +0.010 |
+
+Single-wave episodes (300, ACT 4, seed 20261203, lives economy per episode = score/25000 - deaths, B - A): threat x 0.864: W19 +0.001 [-0.19, +0.19], W23 **-0.169 [-0.325, -0.012]**,
+W30 -0.102 [-0.233, +0.024], W40 +0.095 [-0.076, +0.265]; fire x 0.864: +0.044 [-0.005, +0.095], +0.019, -0.002, -0.006 (all contain 0); both: +0.012, -0.098, -0.115, +0.123 (all contain 0);
+threat x 0.75 (W30, W40): -0.071, +0.113; threat x 0.93: -0.077, +0.041. Missile deaths per episode do not move on W30/W40 (+0.00 to +0.03; +0.11 at 0.75 on W30).
+
+**Estimate for the console.** Threat injection costs about 0.02-0.035 NET per wave (1.5-4% more deaths per wave; three doses, each negative, two with intervals excluding 0, no
+clean dose response). The fire-side error costs about the same on its own (-0.019) with an interval including 0, and adding it to the threat error does not add up (-0.016).
+So the fix should be worth about +0.02 NET per wave, and that is not distinguishable from zero in any one arm.
+What limits it: (1) the lab is at k = 1, so the injection reproduces the relative scale error and the clamp interplay but not the console's timing (57 ms decision, its input
+delay, jitter); (2) the base weights were tuned at k = 1, so the fixed console resembles the lab but the lab never saw the console's other errors (player +8%, grunts -8%, which a
+hand-tuned planner may have partly compensated for); (3) half-width of one natural arm is 0.025 NET, as large as the effect; (4) the single-wave cells disagree in sign between W23/W30 and W40;
+(5) the planner's threat step is 0.855 of real and its player step is 1/1.08 = 0.926 of real, so the relative error today is 0.855 / 0.926 = 0.92 (the 0.93 dose, -0.033).
+The threat fix alone turns that into 1.0 / 0.926 = 1.08, an error of the same size the other way (threats look 8% fast against the player, which is cautious); only with
+`VSEARCH_PLAYER_STEP_MULT=1.08` is the relative scale right. The lab cannot say whether the cautious side is cheaper than the slow side; the injected 1.08 dose was not run.
+Operator string for the full fix: `VSEARCH_THREAT_TICK_FIX=1 VSEARCH_FIRE_TICK_FIX=1 VSEARCH_PLAYER_STEP_MULT=1.08`; the first two alone are the minimal version.
 
 </details>
 
