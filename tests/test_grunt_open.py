@@ -34,7 +34,7 @@ def ring(n, r, cx=300.0, cy=250.0, skip=None, name="Grunt"):
 
 def _off():
     go.configure(BREAKOUT=0, BREAKOUT_N=6, BREAKOUT_OCT=5, BREAKOUT_MAX=90, BREAKOUT_FIRE=1, BREAKOUT_AFTER=0,
-                 BREAKOUT_REPICKS=3, SWARM_EVADE=0, SWARM_EVADE_R=110.0)
+                 BREAKOUT_REPICKS=3, SWARM_EVADE=0, SWARM_EVADE_R=110.0, SWARM_EVADE_STICK=0.4, SWARM_EVADE_FIRE=0, BREAKOUT_DEV=1)
     cp.set_anti_dither(0, 12.0, 0)
 
 
@@ -223,10 +223,38 @@ class BreakoutTest(unittest.TestCase):
         mv, _ = bo.pre(300.0, 250.0, ring(3, 80.0), 7, 4)                # thin crowd: the FSM move stands
         self.assertEqual(mv, 7)
 
+    def test_swarm_evade_fire_along_the_corridor(self):
+        go.configure(SWARM_EVADE=5, SWARM_EVADE_FIRE=1)
+        bo = self.b.breakout
+        bo.reset()
+        scene = ring(14, 80.0, skip=0.0) + [(420.0, 250.0, "Grunt", 0.0, 0.0)]     # gap East, one grunt in it
+        mv, fr = bo.pre(300.0, 250.0, scene, 7, 4)
+        self.assertEqual(fr, mv)
+        go.configure(SWARM_EVADE_FIRE=0)
+        bo.reset()
+        _mv, fr = bo.pre(300.0, 250.0, scene, 7, 4)
+        self.assertEqual(fr, 4)
+
+    def test_swarm_evade_stick_keeps_the_last_heading_on_a_tie(self):
+        go.configure(SWARM_EVADE=3, SWARM_EVADE_STICK=5.0)
+        bo = self.b.breakout
+        bo.reset()
+        g = ring(8, 80.0)                                   # a full ring: every corridor about equal
+        h1, _ = bo.pre(300.0, 250.0, g, 5, 1)
+        h2, _ = bo.pre(300.0, 250.0, g, 1, 1)
+        self.assertEqual(h1, h2)
+
+    def test_breakout_dev_widens_the_planner_freedom(self):
+        go.configure(BREAKOUT=1, BREAKOUT_DEV=2)
+        bo = self.b.breakout
+        bo.active, bo.h0 = True, 7
+        self.assertEqual(bo.post(5), 5)                      # 90 degrees allowed
+        self.assertEqual(bo.post(4), 7)                      # 135 degrees not
+
     def test_registered(self):
         text = knobs.describe({}, vision=True)
         for k in ("FSM_BREAKOUT", "FSM_BREAKOUT_N", "FSM_BREAKOUT_OCT", "FSM_BREAKOUT_MAX", "FSM_BREAKOUT_FIRE",
-                  "FSM_BREAKOUT_AFTER", "FSM_BREAKOUT_REPICKS", "FSM_SWARM_EVADE", "FSM_SWARM_EVADE_R",
+                  "FSM_BREAKOUT_AFTER", "FSM_BREAKOUT_REPICKS", "FSM_SWARM_EVADE", "FSM_SWARM_EVADE_R", "FSM_SWARM_EVADE_STICK", "FSM_SWARM_EVADE_FIRE", "FSM_BREAKOUT_DEV",
                   "VSEARCH_ANTI_DITHER", "VSEARCH_ANTI_DITHER_MARGIN", "VSEARCH_ANTI_DITHER_NG"):
             self.assertIn(k, text)
             self.assertIn(k, knobs.REGISTRY)
