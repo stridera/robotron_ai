@@ -123,6 +123,7 @@ REGISTRY = OrderedDict([
     ("FSM_BREAKOUT_FIRE", ("1", "1 = fire along the corridor while a grunt stands in it (0 = the FSM's own fire)")),
     ("FSM_BREAKOUT_AFTER", ("0", "1 = keep the heading commitment after the ring is left, until < 3 grunts within 250 px")),
     ("FSM_BREAKOUT_REPICKS", ("3", "how often a closed corridor may be re-picked before the breakout ends")),
+    ("FSM_BREAKOUT_DEV", ("1", "compass steps (45 degrees each) the planner may turn the move away from the corridor")),
     ("FSM_SWARM_EVADE", ("0", "N, 0 = off. With >= N grunts within FSM_SWARM_EVADE_R px steer by the least blocked "
                               "corridor (no commitment) instead of away from the single nearest grunt")),
     ("FSM_SWARM_EVADE_R", ("110", "px radius of FSM_SWARM_EVADE's crowd count")),

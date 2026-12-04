@@ -172,7 +172,8 @@ def play_game(env, brain, arm, game_id, out_path, stepcap, rng, cap_wave,
         if ept is not None and h["game_state"] == 0:
             last_cmd = action[0]
             ept.tick(steps, prev_wave, px, py, action[0], action[1],
-                     [(n, *_gxgy_to_pixel(gx, gy)) for _a, n, gx, gy in ents])
+                     [(n, *_gxgy_to_pixel(gx, gy)) for _a, n, gx, gy in ents],
+                     getattr(getattr(brain, 'breakout', None), 'mode', 0))
         act_q.append(action)
         mv_now, fr_now = act_q.popleft()
         if mv_now == 0:

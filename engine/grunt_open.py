@@ -11,7 +11,7 @@ planner next to the heading choice it filters):
                        and by how far inside the lane they stand; hulks count as walls; walls and a short runway
                        cost; grunts in the front half-plane cost) and COMMIT: move along it, fire along it when a
                        grunt stands in the lane (FSM_BREAKOUT_FIRE=1), take the planner's side-step only if it is
-                       within one compass step (45 degrees) of the corridor, never reverse. The corridor is
+                       within FSM_BREAKOUT_DEV compass steps (default 1 = 45 degrees) of the corridor, never reverse. The corridor is
                        re-picked (at most FSM_BREAKOUT_REPICKS times) when it closes or the runway ends. The mode
                        ends outside the ring (>= 75% of the grunts within 200 px behind the player), or after
                        FSM_BREAKOUT_MAX ticks; FSM_BREAKOUT_AFTER=1 keeps the heading commitment (same corridor
@@ -38,6 +38,7 @@ BREAKOUT_MAX = int(os.environ.get("FSM_BREAKOUT_MAX", "90"))
 BREAKOUT_FIRE = int(os.environ.get("FSM_BREAKOUT_FIRE", "1"))
 BREAKOUT_AFTER = int(os.environ.get("FSM_BREAKOUT_AFTER", "0"))
 BREAKOUT_REPICKS = int(os.environ.get("FSM_BREAKOUT_REPICKS", "3"))
+BREAKOUT_DEV = int(os.environ.get("FSM_BREAKOUT_DEV", "1"))
 SWARM_EVADE = int(os.environ.get("FSM_SWARM_EVADE", "0"))
 SWARM_EVADE_R = float(os.environ.get("FSM_SWARM_EVADE_R", "110"))
 
@@ -165,6 +166,7 @@ class Breakout:
         self.out = False
         self.cool = 0
         self.prev = 0          # last heading this module chose (evade stickiness)
+        self.mode = 0          # what the last pre() did: 0 nothing, 1 breakout, 2 evade (lab trace only)
 
     def _count(self, k):
         self.stats["bo_" + k] = self.stats.get("bo_" + k, 0) + 1
@@ -172,6 +174,7 @@ class Breakout:
     def pre(self, px, py, others, mv, fr):
         """-> (mv, fr). Called every tick the brain decides."""
         grunts, hulks = split(others)
+        self.mode = 0
         if self.cool > 0:
             self.cool -= 1
         if BREAKOUT:
@@ -188,6 +191,7 @@ class Breakout:
                 self._count("ticks")
                 if BREAKOUT_FIRE and not self.out and lane_grunt(px, py, self.h0, grunts):
                     fr = self.h0
+                self.mode = 1
                 return self.h0, fr
         if SWARM_EVADE > 0:
             n, _ = swarm_stats(px, py, grunts, SWARM_EVADE_R)
@@ -196,6 +200,7 @@ class Breakout:
                 h = best_heading(costs, self.prev or mv, stick=0.4)
                 self.prev = h
                 self._count("evade_ticks")
+                self.mode = 2
                 return h, fr
         return mv, fr
 
@@ -231,7 +236,7 @@ class Breakout:
 
     def post(self, mv):
         """The planner's move: keep it only within one compass step of the corridor, else stay in the lane."""
-        if self.active and _angdist(mv, self.h0) > 1:
+        if self.active and _angdist(mv, self.h0) > BREAKOUT_DEV:
             self._count("lane_kept")
             return self.h0
         return mv
