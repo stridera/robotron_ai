@@ -41,6 +41,7 @@ measured every one of them, most of them more than once.
 | "Stay away from the walls" | ❌ Worse. Walls are where the bot dies, not why. | [details](#stay-away-from-the-walls) |
 | "Run toward the most open space" | ❌ One of the clearest losses we've measured. | [details](#head-for-the-most-open-space) |
 | "Dodge earlier / give it more room" | ❌ A little extra room (15%) helps and ships. Anything more loses. | [details](#bigger-safety-margins) |
+| "Break out of the grunt swarm at a wave start" | ⚪ Committed breakout lost; steering by the open corridor cuts deaths ~0.25 a wave on grunt waves but costs score (natural-game NET −0.02 to −0.04). Not promoted. | [details](#grunt-openings) |
 | "Don't let it get cornered" | ❌ Tried 3 ways. Worse early, no effect late. | [details](#keep-an-escape-route-open) |
 | "Handle hulks better" | ✅ One fix ships (steer around them, +1.26 waves). Two others lost. | [details](#hulk-handling) |
 | "Rescue more civilians for more points" | ❌ Not possible. A bot with *perfect* information rescues the same number. | [details](#rescue-more-civilians) |
@@ -540,6 +541,32 @@ label-decoding error. Quarks drift slowly. The measured gain stands.
 nothing where it should have helped and hurt where it shouldn't have mattered.
 "Don't get cornered" *sounds* impossible to argue with, and that's why it's worth
 listing.
+
+</details>
+
+<details>
+<summary><a id="grunt-openings"></a>⚪ <b>Surviving the grunt-swarm opening (Dec 3)</b>: breakout lost, anti-dither flat, swarm evasion trims deaths ~0.25 a wave but costs score; not promoted</summary>
+
+**Why.** On the console 79% of grunt-wave starts (waves 9/19/29/39...) end in a death within 10 s, 92% of them
+at the screen centre, and the bot changes heading ~12 times a second there (7 reversals). The MAME lab, played
+from the wave start with 9 lives (`--start-wave`, single-wave episodes), shows the same signature: 78-90% of
+wave starts die within 10 s, 6 reversals a second, 77-82 px net after 3 s (console 81-119), 83-85% of deaths in
+the centre. In the lab 91% of ALL deaths on W19/W29 fall in the first 10 s of a life (66% in the first 5 s), so the
+whole problem is the opening of each life, wave start and respawns alike.
+
+| Knob (default off) | What it does | Result (ACT 4, 100-episode screens, deaths per wave, positive = fewer with the knob) |
+|---|---|---|
+| `FSM_BREAKOUT` | on a swarm (6+ grunts within 150 px, 5+ octants), commit to the least blocked of 8 corridors (hulks = walls), fire along it, planner may turn it only +-45 degrees | W19 −0.31, W29 −0.54 (worse). Keeping the commitment after leaving the ring: −0.77 / −0.99; reversals fell to 1 a second and net 3 s displacement tripled, but the bot died running into grunts. With the planner free to turn (`_DEV=4`) it was neutral (0 / +0.04) |
+| `VSEARCH_ANTI_DITHER=3` | block reversals while the old heading is safe | +0.04 / +0.06 (flat) |
+| `FSM_SWARM_EVADE=N` (+`_R`, `_MODE`) | with N grunts within R px steer by the least blocked corridor (or by a simulated chase) instead of away from the nearest grunt; no commitment | +0.1 to +0.4 in every variant |
+
+Full screens (300 paired episodes): `FSM_SWARM_EVADE=6 FSM_SWARM_EVADE_R=150` W19 +0.29, W29 +0.32, W39 −0.07;
+`FSM_SWARM_EVADE=4 _R=150 _MODE=1 _H=8` W19 +0.27, W29 +0.18, W39 +0.31; fresh seeds: +0.24/+0.34/+0.32 and
++0.19/+0.26/+0.32, first-10-s deaths down 2-17 points. Ordinary waves (W23, W30) are flat. **But natural games
+(300, ACT 8) lose NET** (−0.018 and −0.041 against −0.226): evasion is on for 14% / 27% of all ticks, overrides
+rescue and hunting, rescues per wave 7.53 → 7.44 / 7.09, score per wave 24.1k → 23.4k / 22.1k. Next idea, not
+tried (design budget spent): gate it on a real swarm (10+ grunts within 150 px, like an opening) so rescues and
+hunting survive on the other 85% of ticks. Numbers: `results/dec03/gruntopen/PROGRESS.md`.
 
 </details>
 
