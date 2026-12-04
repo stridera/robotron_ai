@@ -319,35 +319,33 @@ class WaveGateTest(unittest.TestCase):
 
     def test_latch_survives_deaths_and_respawns(self):
         self.acts(70)
-        self.bo.reset()                                   # ChampionBrain.reset() on a death
+        self.bo.reset(new_wave=False)                     # a death within the wave
         self.assertEqual(self.bo.wave_max, 70)
         self.assertTrue(self.acts(40))                    # the respawn has fewer grunts: still gated open
-
-    def test_empty_ticks_of_a_death_do_not_open_a_new_wave(self):
-        self.acts(70)
         for _ in range(3):
-            self.acts(0)                                  # death animation: no grunts reported
-        self.assertTrue(self.acts(40))                    # respawn with fewer grunts than the wave started with
+            self.acts(0)                                  # empty ticks of a death animation change nothing
+        self.bo.reset(new_wave=False)
+        self.assertTrue(self.acts(40))
         self.assertEqual(self.bo.wave_max, 70)
-        self.assertNotIn("bo_wave_other_start", self.bo.stats)
 
     def test_new_wave_resets_the_latch(self):
         self.acts(70)
-        for n in (30, 5, 0):
-            self.acts(n)
+        self.bo.reset(new_wave=True)                      # the harness: wave change
+        self.assertEqual(self.bo.wave_max, 0)
         self.assertFalse(self.acts(35))                   # the next wave starts with 35 grunts: a standard wave
         self.assertEqual(self.bo.wave_max, 35)
-        self.assertTrue(self.acts(35 + 0) is False)
-        for n in (0, 0):
-            self.acts(n)
+        self.bo.reset()                                   # a plain reset() counts as a new wave
         self.assertTrue(self.acts(72))                    # and the one after is a swarm again
         self.assertEqual(self.bo.wave_max, 72)
 
-    def test_small_count_noise_does_not_reset(self):
-        self.acts(70)
-        self.acts(55)
-        self.acts(62)                                     # detector flicker (+7 < the rise threshold)
-        self.assertEqual(self.bo.wave_max, 70)
+    def test_brain_reset_passes_the_flag(self):
+        b = brain_mod.ChampionBrain(lag_ticks=0.0, player_lead_ticks=0.0)
+        b._champion_action([P] + crowd(70))
+        self.assertEqual(b.breakout.wave_max, 70)
+        b.reset(new_wave=False)
+        self.assertEqual(b.breakout.wave_max, 70)
+        b.reset()
+        self.assertEqual(b.breakout.wave_max, 0)
 
     def test_gate_off_is_the_old_behaviour(self):
         go.configure(SWARM_EVADE_WAVE_NG=0)
