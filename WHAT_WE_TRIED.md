@@ -882,15 +882,18 @@ injecting the error estimates what the console gains from the fix. Natural games
 | threat x 0.864 | +0.025 [+0.001, +0.049] | -0.018 [-0.042, +0.006] | "other" killers +0.020 [+0.004, +0.036]; projectiles +0.006 |
 | threat x 0.75 | +0.046 [+0.019, +0.073] | -0.035 [-0.061, -0.008] | other +0.024; projectiles +0.023 [-0.006, +0.052] |
 | threat x 0.93 | +0.022 [-0.001, +0.045] | -0.033 [-0.056, -0.009] | CruiseMissile +0.009; other +0.015 |
+| threat x 1.08 (the opposite sign: what the threat-only fix leaves) | -0.000 [-0.024, +0.023] | -0.028 [-0.053, -0.002] | projectiles -0.020 [-0.048, +0.007]; score per wave -700 |
 | fire x 0.864 | +0.010 [-0.013, +0.033] | -0.019 [-0.041, +0.003] | nothing |
 | threat + fire x 0.864 | +0.021 [-0.004, +0.046] | -0.016 [-0.042, +0.010] | other +0.020; CruiseMissile +0.010 |
 
 Single-wave episodes (300, ACT 4, seed 20261203, lives economy per episode = score/25000 - deaths, B - A): threat x 0.864: W19 +0.001 [-0.19, +0.19], W23 **-0.169 [-0.325, -0.012]**,
 W30 -0.102 [-0.233, +0.024], W40 +0.095 [-0.076, +0.265]; fire x 0.864: +0.044 [-0.005, +0.095], +0.019, -0.002, -0.006 (all contain 0); both: +0.012, -0.098, -0.115, +0.123 (all contain 0);
-threat x 0.75 (W30, W40): -0.071, +0.113; threat x 0.93: -0.077, +0.041. Missile deaths per episode do not move on W30/W40 (+0.00 to +0.03; +0.11 at 0.75 on W30).
+threat x 0.75 (W30, W40): -0.071, +0.113; threat x 0.93: -0.077, +0.041; threat x 1.08 (W23, W30, W40): +0.025, -0.125 [-0.264, +0.008], -0.009. Missile deaths per episode do not move on W30/W40 (+0.00 to +0.03; +0.11 at 0.75 on W30).
 
-**Estimate for the console.** Threat injection costs about 0.02-0.035 NET per wave (1.5-4% more deaths per wave; three doses, each negative, two with intervals excluding 0, no
-clean dose response). The fire-side error costs about the same on its own (-0.019) with an interval including 0, and adding it to the threat error does not add up (-0.016).
+**Estimate for the console.** Threat injection costs about 0.02-0.035 NET per wave (0.864, 0.75, 0.93: 0-4% more deaths per wave; each NET negative, two with intervals excluding 0, no
+clean dose response). The 1.08 dose, the error in the other direction, costs the same (-0.028 [-0.053, -0.002]) by a different route (fewer projectile deaths, less score),
+so the lab's base sits near a flat optimum in this scale and any perturbation of it costs about 0.02-0.03: that is a loss from leaving the tuned point, and it
+reads as an upper bound on the fix gain only if the console's tuned point is the lab's. The fire-side error costs about the same on its own (-0.019) with an interval including 0, and adding it to the threat error does not add up (-0.016).
 So the fix should be worth about +0.02 NET per wave, and that is not distinguishable from zero in any one arm.
 What limits it: (1) the lab is at k = 1, so the injection reproduces the relative scale error and the clamp interplay but not the console's timing (57 ms decision, its input
 delay, jitter); (2) the base weights were tuned at k = 1, so the fixed console resembles the lab but the lab never saw the console's other errors (player +8%, grunts -8%, which a
