@@ -20,7 +20,9 @@ planner next to the heading choice it filters):
                        along the least blocked corridor (same score, tie to the current heading) instead of away
                        from the single nearest grunt. FSM_SWARM_EVADE_STICK (default 0.4) is the corridor-cost
                        charge per compass step away from the last evade heading; FSM_SWARM_EVADE_FIRE=1 fires
-                       along the corridor while a grunt stands in it.
+                       along the corridor while a grunt stands in it. FSM_SWARM_EVADE_MODE=1 scores each heading
+                       by simulated contacts instead (grunts and hulks chase at the planner's chase speeds for
+                       FSM_SWARM_EVADE_H ticks, default 6).
 
 Planner space: pixels, y down; headings 1=N 2=NE 3=E 4=SE 5=S 6=SW 7=W 8=NW (clearance_planner.DXY).
 """
@@ -28,6 +30,10 @@ from __future__ import annotations
 
 import math
 import os
+
+import numpy as np
+
+from . import clearance_planner as cp
 
 _UNIT = {1: (0.0, -1.0), 2: (0.7071, -0.7071), 3: (1.0, 0.0), 4: (0.7071, 0.7071),
          5: (0.0, 1.0), 6: (-0.7071, 0.7071), 7: (-1.0, 0.0), 8: (-0.7071, -0.7071)}
@@ -45,6 +51,10 @@ SWARM_EVADE = int(os.environ.get("FSM_SWARM_EVADE", "0"))
 SWARM_EVADE_R = float(os.environ.get("FSM_SWARM_EVADE_R", "110"))
 SWARM_EVADE_STICK = float(os.environ.get("FSM_SWARM_EVADE_STICK", "0.4"))
 SWARM_EVADE_FIRE = int(os.environ.get("FSM_SWARM_EVADE_FIRE", "0"))
+SWARM_EVADE_MODE = int(os.environ.get("FSM_SWARM_EVADE_MODE", "0"))
+SWARM_EVADE_H = int(os.environ.get("FSM_SWARM_EVADE_H", "6"))
+SIM_CONTACT_R = 24.0         # px: grunt-to-player distance that counts as a contact in the simulated risk
+SIM_MAX = 40                 # nearest threats simulated
 
 RING_R = 150.0
 LANE_LEN = 320.0
@@ -111,6 +121,45 @@ def best_heading(costs, prev=0, stick=0.0, exclude=()):
     """Argmin of cost (+ stick x compass steps from prev); ties to the lower number."""
     cand = [h for h in range(1, 9) if h not in exclude] or list(range(1, 9))
     return min(cand, key=lambda h: (costs[h] + (stick * _angdist(h, prev) if prev else 0.0), h))
+
+
+def sim_costs(px, py, others, horizon=None):
+    """FSM_SWARM_EVADE_MODE=1: expected contacts if the player runs along each heading for `horizon` ticks while
+    every grunt (and hulk, slower) chases it at the planner's chase speed and re-aims every tick. Contact is a
+    smooth step at SIM_CONTACT_R px, summed over ticks and threats. Lower = safer."""
+    H = horizon or SWARM_EVADE_H
+    thr = []
+    for s_ in others:
+        if s_[2] not in ("Grunt", "Hulk"):
+            continue
+        d2 = (s_[0] - px) ** 2 + (s_[1] - py) ** 2
+        spd = math.hypot(s_[3], s_[4]) * cp.TICK_SCALE if len(s_) > 4 else 0.0
+        sp = cp._spd(spd, 5.0, 13.0) if s_[2] == "Grunt" else cp._spd(spd, 2.0, 5.0)
+        thr.append((d2, s_[0], s_[1], sp))
+    thr.sort()
+    thr = thr[:SIM_MAX]
+    if not thr:
+        return {h: 0.0 for h in range(1, 9)}
+    tx0 = np.array([t[1] for t in thr])
+    ty0 = np.array([t[2] for t in thr])
+    sp = np.array([t[3] for t in thr])
+    out = {}
+    for h in range(1, 9):
+        dx, dy = cp.DXY[h]
+        ppx, ppy = px, py
+        tx, ty = tx0.copy(), ty0.copy()
+        risk = 0.0
+        for _ in range(H):
+            ppx = min(PX_MAX, max(PX_MIN, ppx + dx))
+            ppy = min(PY_MAX, max(PY_MIN, ppy + dy))
+            ax, ay = ppx - tx, ppy - ty
+            dist = np.sqrt(ax * ax + ay * ay) + 1e-6
+            k = np.minimum(sp, dist) / dist
+            tx, ty = tx + ax * k, ty + ay * k
+            dist = np.sqrt((ppx - tx) ** 2 + (ppy - ty) ** 2)
+            risk += float((1.0 / (1.0 + np.exp((dist - SIM_CONTACT_R) / 5.0))).sum())
+        out[h] = risk
+    return out
 
 
 def swarm_stats(px, py, grunts, r=RING_R):
@@ -200,7 +249,7 @@ class Breakout:
         if SWARM_EVADE > 0:
             n, _ = swarm_stats(px, py, grunts, SWARM_EVADE_R)
             if n >= SWARM_EVADE:
-                costs = corridor_costs(px, py, grunts, hulks)
+                costs = sim_costs(px, py, others) if SWARM_EVADE_MODE == 1 else corridor_costs(px, py, grunts, hulks)
                 h = best_heading(costs, self.prev or mv, stick=SWARM_EVADE_STICK)
                 self.prev = h
                 if SWARM_EVADE_FIRE and lane_grunt(px, py, h, grunts):

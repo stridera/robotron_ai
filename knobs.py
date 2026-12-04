@@ -128,6 +128,9 @@ REGISTRY = OrderedDict([
                               "corridor (no commitment) instead of away from the single nearest grunt")),
     ("FSM_SWARM_EVADE_R", ("110", "px radius of FSM_SWARM_EVADE's crowd count")),
     ("FSM_SWARM_EVADE_STICK", ("0.4", "corridor-cost charge per compass step away from the last evade heading")),
+    ("FSM_SWARM_EVADE_MODE", ("0", "0 = score headings by the static corridor cost, 1 = by simulated contacts with chasing "
+                                    "grunts and hulks over FSM_SWARM_EVADE_H ticks")),
+    ("FSM_SWARM_EVADE_H", ("6", "ticks the FSM_SWARM_EVADE_MODE=1 simulation runs")),
     ("FSM_SWARM_EVADE_FIRE", ("0", "1 = while evading, fire along the chosen corridor when a grunt stands in it")),
     ("VSEARCH_ANTI_DITHER", ("0", "0 = off; 3 = block reversals (>= 135 degrees), 2 = also 90-degree turns, "
                                   "while the last heading is safe and the new one does not beat it by the margin")),
