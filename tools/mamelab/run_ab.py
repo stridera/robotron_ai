@@ -27,7 +27,7 @@ STOP = threading.Event()
 def one_game(cfg, out, arm_idx, trial):
     arm = cfg["names"][arm_idx]
     full = f"{cfg['prefix']}_{arm}"
-    port = cfg["port_base"] + (0 if arm_idx == 0 else 2000) + trial
+    port = cfg["port_base"] + (0 if arm_idx == 0 else cfg.get("b_port_offset", 2000)) + trial
     stem = out / f"{full}_{port}"
     if STOP.is_set():
         return dict(arm=arm, trial=trial, port=port, valid=False, exit_code=-2, elapsed_s=0, episode=None)
@@ -159,6 +159,8 @@ def main():
                     help="reuse arm A from an earlier results dir (same prefix, same A name, same seed base, "
                          "same A env/checkout; deterministic per seed): its files are symlinked in and only "
                          "arm B runs")
+    ap.add_argument("--b-port-offset", type=int, default=2000,
+                    help="arm B's port = port base + this + trial (default 2000); lets several B arms share one reused A")
     ap.add_argument("--independent-defects", action="store_true",
                     help="arm B uses a different defect RNG seed (default: same per trial)")
     args = ap.parse_args()
@@ -186,6 +188,8 @@ def main():
     if args.start_wave or args.max_waves or args.dump_wave_state:   # new keys only when used: old manifests unchanged
         cfg.update(start_wave=args.start_wave, start_lives=args.start_lives, max_waves=args.max_waves,
                    dump_wave_state=args.dump_wave_state, start_lives_dist=lives_dist)
+    if args.b_port_offset != 2000:      # new key only when used: old manifests unchanged
+        cfg["b_port_offset"] = args.b_port_offset
     out = Path(args.out_root) / args.prefix
     out.mkdir(parents=True, exist_ok=False)
     man = dict(cfg, games_per_arm=args.games, started=time.time(), act_frames=args.act_frames)
