@@ -27,7 +27,8 @@ planner next to the heading choice it filters):
                        which the most grunts seen at once (counted over ALL grunts, before the FSM's nearest-10
                        cap) is >= G; ROM waves: grunt swarms start with 60-80, standard waves 35, brain waves
                        25-30, so 50 separates them. The latch resets when a wave starts (grunts jump by more than
-                       WAVE_RISE over the previous tick: grunts never appear mid wave) and survives deaths and
+                       WAVE_RISE over the last non-empty tick: grunts never appear mid wave, and the empty ticks of a death
+                       animation are ignored) and survives deaths and
                        respawns within the wave, so ChampionBrain.reset() does not clear it.
                        FSM_SWARM_EVADE_RELEASE = K > 0 stops evade once K or fewer grunts remain, returning the
                        end of the wave to normal rescue and hunting.
@@ -237,10 +238,11 @@ class Breakout:
 
     def swarm_wave(self, n_all):
         """Update the per-wave grunt latch with this tick's grunt count; True when the wave is a swarm wave."""
-        if n_all > self.last_n + WAVE_RISE and n_all >= WAVE_MIN:
-            self.wave_max = 0                              # a new wave has started
-            self._count("wave_swarm_start" if n_all >= SWARM_EVADE_WAVE_NG else "wave_other_start")
-        self.last_n = n_all
+        if n_all > 0:                                      # empty ticks (death animation, wave screens) say nothing
+            if n_all > self.last_n + WAVE_RISE and n_all >= WAVE_MIN:
+                self.wave_max = 0                          # a new wave has started
+                self._count("wave_swarm_start" if n_all >= SWARM_EVADE_WAVE_NG else "wave_other_start")
+            self.last_n = n_all
         self.wave_max = max(self.wave_max, n_all)
         return self.wave_max >= SWARM_EVADE_WAVE_NG
 
