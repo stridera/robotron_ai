@@ -34,7 +34,7 @@ def ring(n, r, cx=300.0, cy=250.0, skip=None, name="Grunt"):
 
 def _off():
     go.configure(BREAKOUT=0, BREAKOUT_N=6, BREAKOUT_OCT=5, BREAKOUT_MAX=90, BREAKOUT_FIRE=1, BREAKOUT_AFTER=0,
-                 BREAKOUT_REPICKS=3, SWARM_EVADE=0, SWARM_EVADE_R=110.0, SWARM_EVADE_STICK=0.4, SWARM_EVADE_FIRE=0, SWARM_EVADE_MODE=0, SWARM_EVADE_H=6, BREAKOUT_DEV=1)
+                 BREAKOUT_REPICKS=3, SWARM_EVADE=0, SWARM_EVADE_R=110.0, SWARM_EVADE_STICK=0.4, SWARM_EVADE_FIRE=0, SWARM_EVADE_MODE=0, SWARM_EVADE_H=6, SWARM_EVADE_WAVE_NG=0, SWARM_EVADE_RELEASE=0, BREAKOUT_DEV=1)
     cp.set_anti_dither(0, 12.0, 0)
 
 
@@ -271,13 +271,103 @@ class BreakoutTest(unittest.TestCase):
     def test_registered(self):
         text = knobs.describe({}, vision=True)
         for k in ("FSM_BREAKOUT", "FSM_BREAKOUT_N", "FSM_BREAKOUT_OCT", "FSM_BREAKOUT_MAX", "FSM_BREAKOUT_FIRE",
-                  "FSM_BREAKOUT_AFTER", "FSM_BREAKOUT_REPICKS", "FSM_SWARM_EVADE", "FSM_SWARM_EVADE_R", "FSM_SWARM_EVADE_STICK", "FSM_SWARM_EVADE_MODE", "FSM_SWARM_EVADE_H", "FSM_SWARM_EVADE_FIRE", "FSM_BREAKOUT_DEV",
+                  "FSM_BREAKOUT_AFTER", "FSM_BREAKOUT_REPICKS", "FSM_SWARM_EVADE", "FSM_SWARM_EVADE_R", "FSM_SWARM_EVADE_STICK", "FSM_SWARM_EVADE_MODE", "FSM_SWARM_EVADE_H", "FSM_SWARM_EVADE_WAVE_NG", "FSM_SWARM_EVADE_RELEASE", "FSM_SWARM_EVADE_FIRE", "FSM_BREAKOUT_DEV",
                   "VSEARCH_ANTI_DITHER", "VSEARCH_ANTI_DITHER_MARGIN", "VSEARCH_ANTI_DITHER_NG"):
             self.assertIn(k, text)
             self.assertIn(k, knobs.REGISTRY)
         self.assertEqual(go.BREAKOUT, 0)
         self.assertEqual(go.SWARM_EVADE, 0)
         self.assertEqual(cp.ANTI_DITHER, 0)
+
+
+def crowd(n, r=100.0):
+    """n grunts spread on circles around (300, 250), the nearest ring at r (so some are within 150 px)."""
+    out = []
+    for i in range(n):
+        a = 360.0 * i / n
+        rr = r + 6.0 * (i % 40)
+        out.append((300.0 + rr * math.cos(math.radians(a)), 250.0 + rr * math.sin(math.radians(a)), "Grunt", 0.0, 0.0))
+    return out
+
+
+class WaveGateTest(unittest.TestCase):
+    def setUp(self):
+        tb._all_off()
+        _off()
+        go.configure(SWARM_EVADE=4, SWARM_EVADE_R=150.0, SWARM_EVADE_WAVE_NG=50)
+        self.bo = go.Breakout()
+
+    def tearDown(self):
+        _off()
+        tb._all_off()
+
+    def acts(self, n):
+        mv, _fr = self.bo.pre(300.0, 250.0, crowd(n), 7, 4)
+        return self.bo.mode == 2
+
+    def test_standard_wave_never_evades(self):
+        for _ in range(5):
+            self.assertFalse(self.acts(35))
+        self.assertGreater(self.bo.stats.get("bo_evade_gated_ticks", 0), 0)
+        self.assertEqual(self.bo.stats.get("bo_evade_ticks", 0), 0)
+
+    def test_swarm_wave_evades_and_the_latch_holds_while_grunts_die(self):
+        self.assertTrue(self.acts(70))
+        for n in (60, 45, 30, 12):                        # killed down well below the gate: still a swarm wave
+            self.assertTrue(self.acts(n), n)
+        self.assertEqual(self.bo.wave_max, 70)
+
+    def test_latch_survives_deaths_and_respawns(self):
+        self.acts(70)
+        self.bo.reset()                                   # ChampionBrain.reset() on a death
+        self.assertEqual(self.bo.wave_max, 70)
+        self.assertTrue(self.acts(40))                    # the respawn has fewer grunts: still gated open
+
+    def test_new_wave_resets_the_latch(self):
+        self.acts(70)
+        for n in (30, 5, 0):
+            self.acts(n)
+        self.assertFalse(self.acts(35))                   # the next wave starts with 35 grunts: a standard wave
+        self.assertEqual(self.bo.wave_max, 35)
+        self.assertTrue(self.acts(35 + 0) is False)
+        for n in (0, 0):
+            self.acts(n)
+        self.assertTrue(self.acts(72))                    # and the one after is a swarm again
+        self.assertEqual(self.bo.wave_max, 72)
+
+    def test_small_count_noise_does_not_reset(self):
+        self.acts(70)
+        self.acts(55)
+        self.acts(62)                                     # detector flicker (+7 < the rise threshold)
+        self.assertEqual(self.bo.wave_max, 70)
+
+    def test_gate_off_is_the_old_behaviour(self):
+        go.configure(SWARM_EVADE_WAVE_NG=0)
+        bo = go.Breakout()
+        mv, _ = bo.pre(300.0, 250.0, crowd(35), 7, 4)
+        self.assertEqual(bo.mode, 2)
+        self.assertEqual(bo.wave_max, 0)                  # no tracking at all
+
+    def test_release_returns_the_end_of_the_wave_to_the_fsm(self):
+        go.configure(SWARM_EVADE_RELEASE=10)
+        self.assertTrue(self.acts(70))
+        self.assertTrue(self.acts(11))
+        mv, fr = self.bo.pre(300.0, 250.0, crowd(10), 7, 4)
+        self.assertEqual((mv, fr, self.bo.mode), (7, 4, 0))
+        self.assertEqual(self.bo.stats.get("bo_evade_released_ticks"), 1)
+        mv, fr = self.bo.pre(300.0, 250.0, crowd(6), 7, 4)
+        self.assertEqual((mv, fr, self.bo.mode), (7, 4, 0))
+
+    def test_brain_end_to_end_gate_leaves_a_standard_wave_untouched(self):
+        sprites = [P] + crowd(35)
+        b_on = brain_mod.ChampionBrain(lag_ticks=0.0, player_lead_ticks=0.0)
+        b_on.reset()
+        a = [b_on._champion_action(list(sprites)) for _ in range(3)]
+        go.configure(SWARM_EVADE=0, SWARM_EVADE_WAVE_NG=0)
+        b_off = brain_mod.ChampionBrain(lag_ticks=0.0, player_lead_ticks=0.0)
+        b_off.reset()
+        b = [b_off._champion_action(list(sprites)) for _ in range(3)]
+        self.assertEqual(a, b)
 
 
 class AntiDitherTest(unittest.TestCase):

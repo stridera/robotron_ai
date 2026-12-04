@@ -131,6 +131,10 @@ REGISTRY = OrderedDict([
     ("FSM_SWARM_EVADE_MODE", ("0", "0 = score headings by the static corridor cost, 1 = by simulated contacts with chasing "
                                     "grunts and hulks over FSM_SWARM_EVADE_H ticks")),
     ("FSM_SWARM_EVADE_H", ("6", "ticks the FSM_SWARM_EVADE_MODE=1 simulation runs")),
+    ("FSM_SWARM_EVADE_WAVE_NG", ("0", "G, 0 = no gate. Evade acts only on a latched swarm wave: the most grunts seen at once "
+                                       "this wave (all of them, before the FSM's nearest-10 cap) is >= G. 50 separates grunt "
+                                       "swarm waves (60-80 at the start) from standard (35) and brain (25-30) waves")),
+    ("FSM_SWARM_EVADE_RELEASE", ("0", "K, 0 = off. Evade stops once K or fewer grunts remain on screen")),
     ("FSM_SWARM_EVADE_FIRE", ("0", "1 = while evading, fire along the chosen corridor when a grunt stands in it")),
     ("VSEARCH_ANTI_DITHER", ("0", "0 = off; 3 = block reversals (>= 135 degrees), 2 = also 90-degree turns, "
                                   "while the last heading is safe and the new one does not beat it by the margin")),
