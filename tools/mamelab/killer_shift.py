@@ -39,6 +39,11 @@ def game(d, prefix, arm, port, band):
         return None
     c = {g: 0 for g, _ in GROUPS}
     c["all"] = c["other"] = 0
+    try:       # waves played inside the band (for --per-wave)
+        rows = [json.loads(x) for x in stem.with_suffix(".jsonl").read_text().splitlines() if x.strip()]
+        c["waves"] = sum(1 for r in rows if not band or band[0] <= r["wave"] <= band[1])
+    except OSError:
+        c["waves"] = 0
     for ln in lines:
         r = json.loads(ln)
         if r["kind"] != "death" or (band and not band[0] <= r["wave"] <= band[1]):
@@ -58,6 +63,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("dir")
     ap.add_argument("--band", type=int, nargs=2)
+    ap.add_argument("--per-wave", action="store_true", help="deaths per band wave played (ratio of sums, paired bootstrap) instead of per game")
     a = ap.parse_args()
     d = Path(a.dir)
     man = json.loads((d / "manifest.json").read_text())
@@ -71,6 +77,17 @@ def main():
                 arms[e["arm"]][e["trial"]] = g
     ts = sorted(arms[names[0]].keys() & arms[names[1]].keys())
     print(f"{d}: {len(ts)} paired trials; deaths per game by killer ({names[0]} -> {names[1]}, diff = B - A)")
+    if a.per_wave:
+        rng = random.Random(5)
+        print("  (deaths per band wave played; ratio of sums, bootstrap over trials)")
+        for key in ["all"] + [g for g, _ in GROUPS] + ["other"]:
+            def ratio(idx, arm):
+                return sum(arms[arm][ts[i]][key] for i in idx) / max(1, sum(arms[arm][ts[i]]["waves"] for i in idx))
+            full = range(len(ts))
+            ra, rb = ratio(full, names[0]), ratio(full, names[1])
+            ds = sorted(ratio(ix, names[1]) - ratio(ix, names[0]) for ix in ([rng.randrange(len(ts)) for _ in ts] for _ in range(2000)))
+            print(f"  {key:15s} {ra:6.3f} -> {rb:6.3f}   {rb - ra:+.3f} [{ds[50]:+.3f}, {ds[1949]:+.3f}]")
+        return
     for key in ["all"] + [g for g, _ in GROUPS] + ["other"]:
         xa = [arms[names[0]][t][key] for t in ts]
         xb = [arms[names[1]][t][key] for t in ts]
