@@ -113,6 +113,23 @@ REGISTRY = OrderedDict([
                            "before long-range rescue. Try 90, 140")),
     ("FSM_SPHEROID_FIRE_R", ("0", "px, 0 = off. Fire at Sphereoids out to this distance instead of the "
                                   "chase-enemy radius (~130 px); Quarks unchanged. Try 300, 450")),
+    # ── grunt-swarm openings (engine/grunt_open.py, VSEARCH_ANTI_DITHER in the planner), 2026-12 ──
+    ("FSM_BREAKOUT", ("0", "1 = swarm breakout: with >= FSM_BREAKOUT_N grunts within 150 px and >= FSM_BREAKOUT_OCT "
+                           "octants occupied, commit to the least blocked of the 8 corridors (hulks = walls), "
+                           "fire along it, no reversals, until outside the ring")),
+    ("FSM_BREAKOUT_N", ("6", "grunts within 150 px that start a breakout")),
+    ("FSM_BREAKOUT_OCT", ("5", "octants (of 8) occupied by a grunt within 150 px that start a breakout")),
+    ("FSM_BREAKOUT_MAX", ("90", "ticks a breakout may last")),
+    ("FSM_BREAKOUT_FIRE", ("1", "1 = fire along the corridor while a grunt stands in it (0 = the FSM's own fire)")),
+    ("FSM_BREAKOUT_AFTER", ("0", "1 = keep the heading commitment after the ring is left, until < 3 grunts within 250 px")),
+    ("FSM_BREAKOUT_REPICKS", ("3", "how often a closed corridor may be re-picked before the breakout ends")),
+    ("FSM_SWARM_EVADE", ("0", "N, 0 = off. With >= N grunts within FSM_SWARM_EVADE_R px steer by the least blocked "
+                              "corridor (no commitment) instead of away from the single nearest grunt")),
+    ("FSM_SWARM_EVADE_R", ("110", "px radius of FSM_SWARM_EVADE's crowd count")),
+    ("VSEARCH_ANTI_DITHER", ("0", "0 = off; 3 = block reversals (>= 135 degrees), 2 = also 90-degree turns, "
+                                  "while the last heading is safe and the new one does not beat it by the margin")),
+    ("VSEARCH_ANTI_DITHER_MARGIN", ("12", "px of clearance the new heading must beat the last one by to be allowed")),
+    ("VSEARCH_ANTI_DITHER_NG", ("0", "N, 0 = always. Anti-dither only with >= N grunts within 150 px")),
 ])
 
 # Knobs the brain overrides on the vision path unless the operator pins them.

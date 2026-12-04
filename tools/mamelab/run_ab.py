@@ -27,7 +27,7 @@ STOP = threading.Event()
 def one_game(cfg, out, arm_idx, trial):
     arm = cfg["names"][arm_idx]
     full = f"{cfg['prefix']}_{arm}"
-    port = cfg["port_base"] + (0 if arm_idx == 0 else 2000) + trial
+    port = cfg["port_base"] + (0 if arm_idx == 0 else cfg.get("b_port_offset", 2000)) + trial
     stem = out / f"{full}_{port}"
     if STOP.is_set():
         return dict(arm=arm, trial=trial, port=port, valid=False, exit_code=-2, elapsed_s=0, episode=None)
@@ -133,6 +133,8 @@ def main():
     ap.add_argument("--seed-base", type=int, default=34097429)
     ap.add_argument("--port-base", type=int, default=23000,
                     help="arm A ports base, arm B = +2000; concurrent batches need bases >= 4000 apart")
+    ap.add_argument("--b-port-offset", type=int, default=2000,
+                    help="arm B ports = port base + this + trial (give concurrent B-only batches that share an --a-from base different offsets)")
     ap.add_argument("--act-frames", default="8", help="LAB_ACT_FRAMES; 8 = console stand-in")
     ap.add_argument("--cap-wave", type=int, default=None,
                     help="end a game when it passes this wave (default 26; 0 = off, the default with --start-wave)")
@@ -183,6 +185,8 @@ def main():
                port_base=args.port_base, cap_wave=args.cap_wave, cal=cal,
                common_env=kv(ap, args.env), arm_env=(kv(ap, args.a_env), kv(ap, args.b_env)),
                paired_defects=not args.independent_defects)
+    if args.b_port_offset != 2000:
+        cfg["b_port_offset"] = args.b_port_offset
     if args.start_wave or args.max_waves or args.dump_wave_state:   # new keys only when used: old manifests unchanged
         cfg.update(start_wave=args.start_wave, start_lives=args.start_lives, max_waves=args.max_waves,
                    dump_wave_state=args.dump_wave_state, start_lives_dist=lives_dist)

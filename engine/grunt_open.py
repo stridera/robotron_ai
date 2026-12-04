@@ -1,0 +1,246 @@
+"""Grunt-swarm opening knobs (2026-12; all OFF by default, the decisions with them off are bit-identical).
+
+On the console a grunt wave starts with 60-80 grunts all around the player at the screen centre; 79% of those
+starts (83-92% from wave 19) end in a death within 10 s, 92% of them in the centre region, and the bot dithers
+(about 7 reversals a second, 47 px net after 1 s). Two knobs live here (the third, VSEARCH_ANTI_DITHER, is in the
+planner next to the heading choice it filters):
+
+  FSM_BREAKOUT (0/1)   swarm breakout. Trigger: >= FSM_BREAKOUT_N grunts within 150 px and >= FSM_BREAKOUT_OCT of the
+                       8 octants occupied within 150 px (a wave start or a respawn in a swarm, or being enclosed
+                       later). Pick one of the 8 headings by the least blocked corridor (grunts weighted by nearness
+                       and by how far inside the lane they stand; hulks count as walls; walls and a short runway
+                       cost; grunts in the front half-plane cost) and COMMIT: move along it, fire along it when a
+                       grunt stands in the lane (FSM_BREAKOUT_FIRE=1), take the planner's side-step only if it is
+                       within one compass step (45 degrees) of the corridor, never reverse. The corridor is
+                       re-picked (at most FSM_BREAKOUT_REPICKS times) when it closes or the runway ends. The mode
+                       ends outside the ring (>= 75% of the grunts within 200 px behind the player), or after
+                       FSM_BREAKOUT_MAX ticks; FSM_BREAKOUT_AFTER=1 keeps the heading commitment (same corridor
+                       rules, hysteresis) after the ring is left until fewer than 3 grunts remain within 250 px.
+  FSM_SWARM_EVADE (N)  early swarm evasion without a commitment: with >= N grunts within FSM_SWARM_EVADE_R px move
+                       along the least blocked corridor (same score, tie to the current heading) instead of away
+                       from the single nearest grunt.
+
+Planner space: pixels, y down; headings 1=N 2=NE 3=E 4=SE 5=S 6=SW 7=W 8=NW (clearance_planner.DXY).
+"""
+from __future__ import annotations
+
+import math
+import os
+
+_UNIT = {1: (0.0, -1.0), 2: (0.7071, -0.7071), 3: (1.0, 0.0), 4: (0.7071, 0.7071),
+         5: (0.0, 1.0), 6: (-0.7071, 0.7071), 7: (-1.0, 0.0), 8: (-0.7071, -0.7071)}
+PX_MIN, PX_MAX, PY_MIN, PY_MAX = 10.0, 655.0, 10.0, 482.0
+
+BREAKOUT = int(os.environ.get("FSM_BREAKOUT", "0"))
+BREAKOUT_N = int(os.environ.get("FSM_BREAKOUT_N", "6"))
+BREAKOUT_OCT = int(os.environ.get("FSM_BREAKOUT_OCT", "5"))
+BREAKOUT_MAX = int(os.environ.get("FSM_BREAKOUT_MAX", "90"))
+BREAKOUT_FIRE = int(os.environ.get("FSM_BREAKOUT_FIRE", "1"))
+BREAKOUT_AFTER = int(os.environ.get("FSM_BREAKOUT_AFTER", "0"))
+BREAKOUT_REPICKS = int(os.environ.get("FSM_BREAKOUT_REPICKS", "3"))
+SWARM_EVADE = int(os.environ.get("FSM_SWARM_EVADE", "0"))
+SWARM_EVADE_R = float(os.environ.get("FSM_SWARM_EVADE_R", "110"))
+
+RING_R = 150.0
+LANE_LEN = 320.0
+REPICK_MARGIN = 3.0          # corridor cost the current heading may exceed the best by before a re-pick
+REPICK_MIN_TICKS = 6
+COOLDOWN_TICKS = 30          # after an ended breakout, no new one for this long (ticks)
+RUNWAY_MIN = 45.0            # px to the wall along the heading below which the corridor is re-picked
+OUT_FRAC, OUT_R = 0.75, 200.0
+
+
+def _angdist(a, b):
+    d = abs(a - b)
+    return min(d, 8 - d)
+
+
+def runway(px, py, h):
+    """px from (px, py) to the arena border along heading h."""
+    ux, uy = _UNIT[h]
+    t = 1e9
+    if ux > 1e-6:
+        t = min(t, (PX_MAX - px) / ux)
+    elif ux < -1e-6:
+        t = min(t, (PX_MIN - px) / ux)
+    if uy > 1e-6:
+        t = min(t, (PY_MAX - py) / uy)
+    elif uy < -1e-6:
+        t = min(t, (PY_MIN - py) / uy)
+    return max(0.0, t)
+
+
+def corridor_cost(px, py, h, grunts, hulks):
+    """How blocked the lane along heading h is: grunts in the lane (nearer and more central count more, the lane
+    widens with distance because grunts converge), a small charge for every grunt in the front half-plane, hulks as
+    walls, and a charge for a short runway to the border. Lower = more open."""
+    ux, uy = _UNIT[h]
+    cost = 0.0
+    for gx, gy in grunts:
+        rx, ry = gx - px, gy - py
+        al = rx * ux + ry * uy
+        if al <= -10.0 or al > LANE_LEN:
+            continue
+        if al > 0.0:
+            cost += 0.08                                  # front half-plane within the lane length
+        lat = abs(rx * uy - ry * ux)
+        half = 38.0 + 0.12 * max(al, 0.0)
+        if lat < half:
+            cost += (1.0 - lat / half) * (1.0 + 120.0 / (max(al, 0.0) + 40.0))
+    for hx, hy in hulks:
+        rx, ry = hx - px, hy - py
+        al = rx * ux + ry * uy
+        if 0.0 < al < 220.0 and abs(rx * uy - ry * ux) < 45.0:
+            cost += 4.0
+    rw = runway(px, py, h)
+    if rw < 120.0:
+        cost += (120.0 - rw) / 120.0 * 3.0
+    return cost
+
+
+def corridor_costs(px, py, grunts, hulks):
+    return {h: corridor_cost(px, py, h, grunts, hulks) for h in range(1, 9)}
+
+
+def best_heading(costs, prev=0, stick=0.0, exclude=()):
+    """Argmin of cost (+ stick x compass steps from prev); ties to the lower number."""
+    cand = [h for h in range(1, 9) if h not in exclude] or list(range(1, 9))
+    return min(cand, key=lambda h: (costs[h] + (stick * _angdist(h, prev) if prev else 0.0), h))
+
+
+def swarm_stats(px, py, grunts, r=RING_R):
+    """(grunts within r, octants occupied within r)."""
+    n, octs = 0, set()
+    for gx, gy in grunts:
+        if (gx - px) ** 2 + (gy - py) ** 2 <= r * r:
+            n += 1
+            octs.add(int(((math.degrees(math.atan2(gy - py, gx - px)) + 22.5) % 360.0) // 45.0))
+    return n, len(octs)
+
+
+def rear_fraction(px, py, h, grunts, r=OUT_R):
+    """(share of the grunts within r that are behind the player along heading h, how many)."""
+    ux, uy = _UNIT[h]
+    n = rear = 0
+    for gx, gy in grunts:
+        rx, ry = gx - px, gy - py
+        if rx * rx + ry * ry <= r * r:
+            n += 1
+            rear += (rx * ux + ry * uy) < 0.0
+    return (rear / n if n else 1.0), n
+
+
+def lane_grunt(px, py, h, grunts, reach=260.0, half=35.0):
+    """True when a grunt stands in the lane ahead (so firing along h hits one)."""
+    ux, uy = _UNIT[h]
+    for gx, gy in grunts:
+        rx, ry = gx - px, gy - py
+        al = rx * ux + ry * uy
+        if 0.0 < al <= reach and abs(rx * uy - ry * ux) <= half:
+            return True
+    return False
+
+
+def split(others):
+    """Grunt and hulk positions out of the planner sprites ((x, y, name, ...))."""
+    g = [(s[0], s[1]) for s in others if s[2] == "Grunt"]
+    hk = [(s[0], s[1]) for s in others if s[2] == "Hulk"]
+    return g, hk
+
+
+class Breakout:
+    """FSM_BREAKOUT / FSM_SWARM_EVADE state machine. pre() runs after the FSM (and the fire fallbacks) and
+    before the planner; post() filters the planner's move."""
+
+    def __init__(self, stats=None):
+        self.stats = {} if stats is None else stats      # the brain passes its lab counters (keys get a bo_ prefix)
+        self.reset()
+
+    def reset(self):
+        self.active = False
+        self.h0 = 0
+        self.age = 0
+        self.picks = 0
+        self.since_pick = 0
+        self.out = False
+        self.cool = 0
+        self.prev = 0          # last heading this module chose (evade stickiness)
+
+    def _count(self, k):
+        self.stats["bo_" + k] = self.stats.get("bo_" + k, 0) + 1
+
+    def pre(self, px, py, others, mv, fr):
+        """-> (mv, fr). Called every tick the brain decides."""
+        grunts, hulks = split(others)
+        if self.cool > 0:
+            self.cool -= 1
+        if BREAKOUT:
+            n, octs = swarm_stats(px, py, grunts)
+            if not self.active:
+                if self.cool == 0 and n >= BREAKOUT_N and octs >= BREAKOUT_OCT:
+                    costs = corridor_costs(px, py, grunts, hulks)
+                    self.h0 = best_heading(costs)
+                    self.active, self.age, self.picks, self.since_pick, self.out = True, 0, 1, 0, False
+                    self._count("starts")
+            else:
+                self._step(px, py, grunts, hulks)
+            if self.active:
+                self._count("ticks")
+                if BREAKOUT_FIRE and not self.out and lane_grunt(px, py, self.h0, grunts):
+                    fr = self.h0
+                return self.h0, fr
+        if SWARM_EVADE > 0:
+            n, _ = swarm_stats(px, py, grunts, SWARM_EVADE_R)
+            if n >= SWARM_EVADE:
+                costs = corridor_costs(px, py, grunts, hulks)
+                h = best_heading(costs, self.prev or mv, stick=0.4)
+                self.prev = h
+                self._count("evade_ticks")
+                return h, fr
+        return mv, fr
+
+    def _step(self, px, py, grunts, hulks):
+        self.age += 1
+        self.since_pick += 1
+        n250, _ = swarm_stats(px, py, grunts, 250.0)
+        frac, nn = rear_fraction(px, py, self.h0, grunts)
+        if not self.out and nn >= 3 and frac >= OUT_FRAC:
+            self.out = True
+            self._count("ring_exit")
+            if not BREAKOUT_AFTER:
+                return self._end("out")
+        if self.age >= BREAKOUT_MAX:
+            return self._end("timeout")
+        if self.out and n250 < 3:
+            return self._end("clear")
+        costs = corridor_costs(px, py, grunts, hulks)
+        blocked = runway(px, py, self.h0) < RUNWAY_MIN
+        if self.since_pick >= REPICK_MIN_TICKS and (blocked or costs[self.h0] > min(costs.values()) + REPICK_MARGIN):
+            if self.picks > BREAKOUT_REPICKS:
+                return self._end("repicks")
+            ex = {self.h0} if blocked else ()
+            h = best_heading(costs, self.h0, stick=0.5, exclude=ex)
+            if h != self.h0:
+                self.h0, self.picks, self.since_pick = h, self.picks + 1, 0
+                self._count("repicks")
+
+    def _end(self, why):
+        self.active = False
+        self.cool = COOLDOWN_TICKS
+        self._count("end_" + why)
+
+    def post(self, mv):
+        """The planner's move: keep it only within one compass step of the corridor, else stay in the lane."""
+        if self.active and _angdist(mv, self.h0) > 1:
+            self._count("lane_kept")
+            return self.h0
+        return mv
+
+
+def configure(**kw):
+    """Set the module knobs after import (tests, A/B): configure(BREAKOUT=1, BREAKOUT_N=4, ...)."""
+    g = globals()
+    for k, v in kw.items():
+        if k not in g or not k.isupper():
+            raise KeyError(k)
+        g[k] = type(g[k])(v)
