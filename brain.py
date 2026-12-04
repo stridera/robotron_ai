@@ -37,6 +37,7 @@ os.environ.setdefault("FSM_RESCUE_SEEK", "1")
 
 from .engine import robotron_fsm as fsm                       # noqa: E402
 from .engine import clearance_planner as cp                    # noqa: E402
+from .engine import grunt_open as go                           # noqa: E402
 from .engine.clearance_planner import (clearance_search, DXY,  # noqa: E402
                                        set_margins, set_fireplan, set_fire_alt,
                                        set_fire_exclude, _dir_toward)
@@ -325,6 +326,7 @@ class ChampionBrain:
         self.last_mv = 0
         self.save_tick_scale = 1.0        # harness TickDurations keeps this = duration_scale
         self.save_stats = {}              # lifetime counters for the lab (never read by the decision)
+        self.breakout = go.Breakout(self.save_stats)     # FSM_BREAKOUT / FSM_SWARM_EVADE (engine/grunt_open.py); idle unless a knob is on
         self._save_reset()
         self._setup_fsm(debug)
 
@@ -357,6 +359,8 @@ class ChampionBrain:
         self.last_mv = 0
         self._save_reset()
         cp.reset_wall_state()                 # FSM_WALL_LEAVE dwell / leaving mode
+        self.breakout.reset()                 # grunt-opening knobs: forget the committed corridor
+        cp.reset_dither_state()               # VSEARCH_ANTI_DITHER: forget the last heading
 
     def _save_reset(self):
         if getattr(self, "save_active", False):          # lab counter: save mode cut off by a death / new wave
@@ -524,7 +528,11 @@ class ChampionBrain:
             if fr < 1 and FIRE_FALLBACK_AIM > 0:
                 fr = self._aim_fallback(px, py, others, protected)
             fr = fr if fr >= 1 else mv
+        if go.BREAKOUT or go.SWARM_EVADE:     # grunt-opening knobs (engine/grunt_open.py)
+            mv, fr = self.breakout.pre(px, py, others, mv, fr)
         mv, fr = clearance_search(sprites, mv, fr)
+        if go.BREAKOUT:
+            mv = self.breakout.post(mv)
         return (mv, 0) if save == 2 else (mv, fr)
 
     def blind_tick(self, entities):
