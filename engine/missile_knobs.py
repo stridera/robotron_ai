@@ -17,6 +17,12 @@ FSM_MISSILE_STALL (ticks, 0 = off): anti-stall under a missile swarm. When >= FS
     bonus because they are faster than the missile); the commitment ends early when the heading stops being
     free. Gated on missiles, so it is separate from any general heading-commitment knob.
 
+    FSM_MISSILE_LANE_GAP (ticks, default 0): after a lane override, leave this many ticks to the normal fire
+    logic (and fire alternation) before overriding again; a held direction fires only every 8 frames, so
+    overriding every tick throws away the alternation's doubled shot rate.
+    FSM_MISSILE_LANE_URGENT (px, default 0 = off): do not override while a non-missile killable hostile
+    (grunt, brain, prog, enforcer, tank, sphereoid, quark, spark, shell) is this close to the player.
+
 The brain calls `StallState.push` (every decision tick) and `adjust` (after the planner) when a knob is on.
 """
 import math
@@ -25,6 +31,8 @@ from collections import deque
 
 LANE_R = float(os.environ.get("FSM_MISSILE_LANE_R", "0"))
 LANE_W = float(os.environ.get("FSM_MISSILE_LANE_W", "10"))
+LANE_GAP = int(os.environ.get("FSM_MISSILE_LANE_GAP", "0"))
+LANE_URGENT = float(os.environ.get("FSM_MISSILE_LANE_URGENT", "0"))
 STALL_TICKS = int(os.environ.get("FSM_MISSILE_STALL", "0"))
 STALL_N = int(os.environ.get("FSM_MISSILE_STALL_N", "3"))
 STALL_R = float(os.environ.get("FSM_MISSILE_STALL_R", "150"))
@@ -56,11 +64,17 @@ def lane_code(dx, dy, w):
     return best[1]
 
 
-def lane_fire(sprites, px, py, fr, r=None, w=None):
+_URGENT = frozenset(("Grunt", "Brain", "Prog", "Enforcer", "Tank", "Sphereoid", "Quark", "EnforcerBullet", "TankShell"))
+
+
+def lane_fire(sprites, px, py, fr, r=None, w=None, urgent=None):
     """Missile-lane fire priority: the fire code for the nearest cruise missile within r that lies on a lane,
     else fr unchanged. sprites = [(x, y, name, vx, vy)] as the planner gets them."""
     r = LANE_R if r is None else r
     w = LANE_W if w is None else w
+    urgent = LANE_URGENT if urgent is None else urgent
+    if urgent > 0 and any(s[2] in _URGENT and math.hypot(s[0] - px, s[1] - py) <= urgent for s in sprites):
+        return fr
     best = None
     for s in sprites:
         if s[2] != MISSILE:
@@ -82,12 +96,14 @@ class StallState:
         self.pos = deque(maxlen=STALL_WIN + 1)
         self.hold = 0
         self.heading = 0
+        self.gap = 0             # ticks left before the lane override may fire again (FSM_MISSILE_LANE_GAP)
         self.stats = {"stalls": 0, "committed_ticks": 0, "released": 0, "no_free": 0}
 
     def reset(self):
         self.pos.clear()
         self.hold = 0
         self.heading = 0
+        self.gap = 0
 
     def push(self, xy):
         self.pos.append((float(xy[0]), float(xy[1])))

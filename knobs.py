@@ -119,6 +119,10 @@ REGISTRY = OrderedDict([
                                  "other targets and exempt from fire alternation. Try 120")),
     ("FSM_MISSILE_LANE_W", ("10", "px: how far off a fire lane a missile may sit and still count as on it "
                                  "(FSM_MISSILE_LANE_R must be on)")),
+    ("FSM_MISSILE_LANE_GAP", ("0", "ticks. After a missile-lane override leave this many ticks to the normal fire logic "
+                                    "and alternation before overriding again (a held direction fires only every 8 frames)")),
+    ("FSM_MISSILE_LANE_URGENT", ("0", "px, 0 = off. No missile-lane override while a non-missile killable hostile "
+                                      "(grunt, prog, enforcer, spark...) is this close to the player. Try 70")),
     ("FSM_MISSILE_FIRE_R", ("0", "px, 0 = off. Wider fire tier for cruise missiles (the normal projectile tier is "
                                  "~104 px): a missile this close is shot at when nothing nearer was. Try 150")),
     ("FSM_MISSILE_STALL", ("0", "ticks, 0 = off. Anti-stall under a missile swarm: with >= 3 missiles visible, the "

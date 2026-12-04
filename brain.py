@@ -539,9 +539,16 @@ class ChampionBrain:
             mv = self.mk.adjust(sprites, px, py, mv, cp.LAST_CLR, cp.CLEAR_DANGER, cp.DXY,
                                 (cp.PX_MIN, cp.PX_MAX, cp.PY_MIN, cp.PY_MAX))
         if mk.LANE_R > 0:
-            new = mk.lane_fire(sprites, px, py, fr)
-            if new != fr:
-                fr = cp.LAST_FIRE = new       # the alternation continues from the lane we just fired
+            if self.mk.gap > 0:
+                self.mk.gap -= 1
+            else:
+                new = mk.lane_fire(sprites, px, py, fr)
+                if new != fr:
+                    fr = cp.LAST_FIRE = new   # the alternation continues from the lane we just fired
+                    self.mk.gap = mk.LANE_GAP
+                    self.mk.stats["lane_fires"] = self.mk.stats.get("lane_fires", 0) + 1
+        for k, v in self.mk.stats.items():    # lab counters (walllog "save" record; never read by a decision)
+            self.save_stats["mk_" + k] = v
         return mv, fr
     # ── end cruise-missile knobs ──
 

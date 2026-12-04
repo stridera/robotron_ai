@@ -24,7 +24,7 @@ def _missile(x, y, vx=0.0, vy=0.0):
 
 def _off():
     _all_off()
-    mk.LANE_R, mk.LANE_W = 0.0, 10.0
+    mk.LANE_R, mk.LANE_W, mk.LANE_GAP, mk.LANE_URGENT = 0.0, 10.0, 0, 0.0
     mk.STALL_TICKS, mk.STALL_N, mk.STALL_R = 0, 3, 150.0
     fsm.MISSILE_FIRE_R = 0.0
     cp.MISSILE_W = 1.6
@@ -44,7 +44,8 @@ class RegistryTest(unittest.TestCase):
     def test_registered_off_by_default(self):
         for k, d in (("FSM_MISSILE_LANE_R", "0"), ("FSM_MISSILE_FIRE_R", "0"), ("FSM_MISSILE_STALL", "0"),
                      ("VSEARCH_THREAT_TICK_FIX", "0"), ("FSM_MISSILE_LANE_W", "10"), ("FSM_MISSILE_STALL_N", "3"),
-                     ("FSM_MISSILE_STALL_R", "150"), ("VSEARCH_W_MISSILE", "1.6")):
+                     ("FSM_MISSILE_STALL_R", "150"), ("VSEARCH_W_MISSILE", "1.6"), ("FSM_MISSILE_LANE_GAP", "0"),
+                     ("FSM_MISSILE_LANE_URGENT", "0")):
             self.assertEqual(knobs.REGISTRY[k][0], d)
         self.assertEqual((mk.LANE_R, mk.STALL_TICKS, fsm.MISSILE_FIRE_R, cp.MISSILE_W, cp.THREAT_TICK_FIX),
                          (0.0, 0, 0.0, 1.6, False))
@@ -106,6 +107,24 @@ class LaneFireTest(Base):
         self.b.reset()
         for _ in range(3):                                     # every tick the lane is fired, never alternated away
             self.assertEqual(self.b._champion_action(sp)[1], 3)
+
+    def test_urgent_hostile_nearby_blocks_the_override(self):
+        sp = [P, _missile(404, 254, -8.0, 0.0), (300.0, 330.0, "Grunt", 0.0, 0.0)]
+        self.assertEqual(mk.lane_fire(sp, 300, 250, 5, r=120, urgent=0), 3)
+        self.assertEqual(mk.lane_fire(sp, 300, 250, 5, r=120, urgent=100), 5)        # grunt 80 px away
+        self.assertEqual(mk.lane_fire(sp, 300, 250, 5, r=120, urgent=60), 3)
+        hulk = [P, _missile(404, 254, -8.0, 0.0), (300.0, 270.0, "Hulk", 0.0, 0.0)]
+        self.assertEqual(mk.lane_fire(hulk, 300, 250, 5, r=120, urgent=100), 3)      # hulks and electrodes are not "urgent"
+
+    def test_gap_lets_the_normal_fire_logic_have_the_ticks_between_overrides(self):
+        mk.LANE_R, mk.LANE_GAP = 120.0, 1
+        sp = [P, _missile(404, 254, -8.0, 0.0), (300.0, 330.0, "Grunt", 0.0, 0.0)]
+        self.b.reset()
+        fires = [self.b._champion_action(sp)[1] for _ in range(4)]
+        self.assertEqual(fires[0], 3)
+        self.assertNotEqual(fires[1], 3)                       # the gap tick: the grunt's lane (or the alternation)
+        self.assertEqual(fires[2], 3)
+        self.assertEqual(self.b.save_stats["mk_lane_fires"], 2)
 
     def test_save_hold_still_releases_fire(self):
         mk.LANE_R = 120.0
