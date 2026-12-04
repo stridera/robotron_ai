@@ -374,7 +374,8 @@ class ChampionBrain:
     def _player_vel(self):
         """Player velocity, px per NOMINAL tick, from the last command."""
         vx, vy = DXY.get(self.last_mv, (0.0, 0.0))
-        return vx / cp.TICK_SCALE, vy / cp.TICK_SCALE
+        k = cp.fire_k()          # TICK_SCALE (the console today), 1.0 with VSEARCH_FIRE_TICK_FIX, or the lab injection
+        return vx / k, vy / k
 
     def _save_grunt(self, px, py, others):
         """FSM_SAVE_GRUNT state machine. Returns (0 off | 1 protect | 2 hold,
@@ -447,10 +448,20 @@ class ChampionBrain:
                 skip.add((s[0], s[1], s[2]))
         return {'closing': closing, 'skip': skip, 'vel': vel}
 
+    def _laser_ppt(self):
+        """Laser px per decision tick for the aim lead v*d/ppt. 56 px is per NOMINAL tick; a velocity per decision
+        tick needs the flight time in decision ticks, d/(56 k): VSEARCH_FIRE_TICK_FIX. (Lab injection: x 1/f.)"""
+        if cp.FIRE_TICK_FIX:
+            return LASER_PX_PER_TICK * cp.TICK_SCALE
+        if cp.FIRE_SCALE_INJECT is not None:
+            return LASER_PX_PER_TICK / cp.FIRE_SCALE_INJECT
+        return LASER_PX_PER_TICK
+
     def _lined_up_fire(self, px, py, others, protected=()):
         """FIRE_FALLBACK_REACH: direction of the nearest killable within reach
         that is lined up with one of the 8 fire directions, else 0."""
         pvx, pvy = self._player_vel()
+        lppt = self._laser_ppt()
         best = None
         for s in others:
             if s[2] in _NO_FALLBACK_AIM or (s[0], s[1], s[2]) in protected:
@@ -461,7 +472,7 @@ class ChampionBrain:
             if fsm.SKIP_RECEDING and cp.projectile_receding(
                     s[2], px, py, pvx, pvy, s[0], s[1], s[3], s[4]):
                 continue
-            lx, ly = s[0] + s[3] * d / LASER_PX_PER_TICK, s[1] + s[4] * d / LASER_PX_PER_TICK
+            lx, ly = s[0] + s[3] * d / lppt, s[1] + s[4] * d / lppt
             ang = math.degrees(math.atan2(ly - py, lx - px))
             if abs((ang + 22.5) % 45.0 - 22.5) <= FALLBACK_LINE_DEG and (best is None or d < best[0]):
                 best = (d, _dir_toward(px, py, lx, ly))
@@ -471,6 +482,7 @@ class ChampionBrain:
         """FIRE_FALLBACK_AIM: direction of the nearest (mode 1) or best-aligned (mode 2) killable
         target at any range, else 0 (caller keeps the move-direction fire)."""
         pvx, pvy = self._player_vel()
+        lppt = self._laser_ppt()
         cands = []                                  # (distance, angular error, direction)
         for s in others:
             if s[2] in _NO_FALLBACK_AIM or (s[0], s[1], s[2]) in protected:
@@ -481,7 +493,7 @@ class ChampionBrain:
             if fsm.SKIP_RECEDING and cp.projectile_receding(
                     s[2], px, py, pvx, pvy, s[0], s[1], s[3], s[4]):
                 continue
-            lx, ly = s[0] + s[3] * d / LASER_PX_PER_TICK, s[1] + s[4] * d / LASER_PX_PER_TICK
+            lx, ly = s[0] + s[3] * d / lppt, s[1] + s[4] * d / lppt
             ang = math.degrees(math.atan2(ly - py, lx - px))
             cands.append((d, abs((ang + 22.5) % 45.0 - 22.5), _dir_toward(px, py, lx, ly)))
         if not cands:

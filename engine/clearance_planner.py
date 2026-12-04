@@ -87,6 +87,28 @@ THREAT_TICK_FIX = os.environ.get("VSEARCH_THREAT_TICK_FIX", "0") == "1"
 #   straight in between, but the planner's chaser model re-aims it every step. With K > 0 a missile flies
 #   along its tracked velocity for the first K simulated steps and chases only after that.
 MISSILE_STRAIGHT = int(os.environ.get("VSEARCH_MISSILE_STRAIGHT", "0"))
+# VSEARCH_FIRE_TICK_FIX=1: the same unit fix on the fire side. _alternate_fire compared the player's per-step move
+#   (DXY, already x k) with threat velocities x k again; brain._player_vel divided the player's step by k (px per
+#   nominal tick) against threat velocities in px per decision tick; the laser lead v*d/56 counted flight time in
+#   nominal ticks against a per-decision-tick velocity (needs d/(56 k)). All three are small (receding gate and
+#   a ~2 px aim lead) and vanish at k = 1.
+# THREAT_SCALE_INJECT / FIRE_SCALE_INJECT: LAB ONLY (mame_lab_pkg sets them from LAB_THREAT_SCALE_INJECT /
+#   LAB_FIRE_SCALE_INJECT). They make the lab, where k = 1, commit the console's double-scaling error with factor f:
+#   threat velocities x f in the planner dynamics (threats move f times too slowly against a correct player), and
+#   on the fire side threat velocity x f / player step / f / laser lead x f. None = off.
+FIRE_TICK_FIX = os.environ.get("VSEARCH_FIRE_TICK_FIX", "0") == "1"
+THREAT_SCALE_INJECT = None
+FIRE_SCALE_INJECT = None
+
+
+def fire_k() -> float:
+    """The factor the fire-side code (alternation gate, brain._player_vel) applies to threat velocities (and
+    divides the player step by): 1.0 with the fix, the lab injection if set, else TICK_SCALE (the console today)."""
+    if FIRE_TICK_FIX:
+        return 1.0
+    return TICK_SCALE if FIRE_SCALE_INJECT is None else FIRE_SCALE_INJECT
+
+
 LAST_CLR = None          # per-heading clearance (index d-1) of the last planner search with threats, else None
 # ── end cruise-missile model knobs ──
 
@@ -477,7 +499,7 @@ def _clearance_search_impl(sprites, fsm_mv, first_fire):
         # player already moves DXY*k per step — threats must move v*k per
         # step too, or at a 30 Hz decision rate (k=0.5) every projectile
         # flies twice as fast in the simulation as on screen (2026-09-03).
-        _k = 1.0 if THREAT_TICK_FIX else TICK_SCALE
+        _k = 1.0 if THREAT_TICK_FIX else (TICK_SCALE if THREAT_SCALE_INJECT is None else THREAT_SCALE_INJECT)
         svx, svy = s[3] * _k, s[4] * _k
         wt, isch, speed, refl = _classify_threat(s[2], svx, svy)
         if wt <= 0.0:
@@ -562,7 +584,7 @@ def _alternate_fire(sprites, fire, mv=0):
                 if d2 > r2 or d2 < 1.0:
                     continue
                 if gate and _fire_blocked(s[2], (s[0], s[1], s[2]), px, py, pvx, pvy, s[0], s[1],
-                                          s[3] * TICK_SCALE, s[4] * TICK_SCALE):
+                                          s[3] * fire_k(), s[4] * fire_k()):
                     continue
                 dd = _dir_toward(px, py, s[0], s[1])
                 if dd != fire and (best is None or d2 < best[0]):
