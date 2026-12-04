@@ -143,7 +143,7 @@ def main():
         d = {}
         for g in arms.get(f"{prefix}_{nm}", []):
             port = int(g["game"].rsplit("-", 2)[1])
-            d[port - base - (0 if i == 0 else 2000)] = g
+            d[port - base - (0 if i == 0 else man.get("b_port_offset", 2000))] = g
         by.append(d)
     common = sorted(by[0].keys() & by[1].keys())
     out = dict(prefix=prefix, names=names, band=a.band, exclusions=dict(excl),
