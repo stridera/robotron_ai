@@ -312,3 +312,23 @@ numbers are censored by lives while these are not.
 * One-wave episodes cannot show anything that needs several waves (e.g. lives gained on earlier waves); that is the point.
 * Deaths per wave are conditional on lives: 9 header lives make censoring negligible for these waves; the natural-mix runs above are the
   comparison with natural lab games.
+
+
+## Missile lab (2026-12-03)
+
+Tools added for the cruise-missile round (`WHAT_WE_TRIED.md`, "The Dec 3 missile round"):
+
+* `LAB_TRACE=1` (`--a-env LAB_TRACE=1` / `--b-env`): `mame_lab_pkg.py` writes `<stem>.jsonl.trace`, one JSON line per in-play tick (step, wave,
+  player xy, the move/fire the brain chose, score, all entities `[name, x, y]`) and a `{"death": true}` line at each death. It only reads state.
+* `missile_signatures.py DIR [DIR ...] --arm base`: the console's missile death signatures on those traces (missile share of deaths, stalled-before-death
+  share, per-tick hazard stalled against moving, on-lane fire share, shots that meet nothing, wall share), console figures printed beside them.
+* `missile_screen.py DIR [DIR ...]`: paired one-wave screen summary (deaths, missile deaths, score, rescues, lives economy = score / 25000 - deaths, each with a
+  95% bootstrap interval); only trials valid in both arms count, so a reused 300-episode arm A is cut to the B trials.
+* `run_ab.py --b-port-offset N`: arm B's port = port base + N + trial, so several B arms can share one reused A (their ports must differ; a reused A needs the
+  stored cell's port base).
+* Brain counters for the missile knobs land in the walllog `save` record (`mk_lane_fires`, `mk_stalls`, `mk_committed_ticks`, `mk_released`, `mk_no_free`).
+
+Gondor recipe (used for all runs; verified bit-identical to minastirith): venv `~/robotron_wall_1113/labv/bin/python`, `MAMELAB_RL=~/robotron_wall_1113/rl`
+(`mame_gym` identical to minastirith's by md5), `MAMELAB_DEV=~/robotron_wall_1113/dev`, a `pin_checkout.sh` export rsynced to `~/robotron_dec03/ck/`. Parity:
+20 seeds of the W30 ACT 4 base cell (seed base 20261203) rerun on gondor matched the stored minastirith episodes 20/20 (`same_games.py --strict`, game line, per-wave
+rows, walllogs). A knob-less B arm of the final code reproduced the stored base cells exactly (60 episodes on W30 and W40, paired difference 0.000).
