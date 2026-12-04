@@ -389,7 +389,7 @@ def play_memory_game(brain, perception, controller, gsr, *,
         if died:
             deaths += 1
             suppress_death_frames = 5
-            brain.reset()
+            brain.reset(new_wave=False)           # same wave: FSM_SWARM_EVADE_WAVE_NG keeps its grunt latch
             perception.reset()
             print(f"[harness]  ** DIED #{deaths} **  W{state.wave} S{state.score}")
         prev_player_pos = cur_pos
