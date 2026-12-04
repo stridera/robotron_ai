@@ -169,7 +169,7 @@ def play_game(env, brain, arm, game_id, out_path, stepcap, rng, cap_wave,
             last_mv = mv
             action = (mv, fr)
         if trace_f is not None and h["game_state"] == 0:
-            trace_f.write(json.dumps({"s": steps, "w": prev_wave, "p": [round(px), round(py)], "m": action[0], "f": action[1],
+            trace_f.write(json.dumps({"s": steps, "w": prev_wave, "p": [round(px), round(py)], "m": action[0], "f": action[1], "sc": prev_score,
                                       "e": [[n, round(x), round(y)] for n, x, y in
                                             ((n, *_gxgy_to_pixel(gx, gy)) for _a, n, gx, gy in ents)]},
                                      separators=(",", ":")) + "\n")
