@@ -203,6 +203,57 @@ def _box_reach(hx, hy, ux, uy):
     return np.minimum(hx / np.maximum(ux, 1e-6), hy / np.maximum(uy, 1e-6))
 
 
+# ── VSEARCH_ANTI_DITHER (2026-12, grunt-swarm openings; default OFF) ──────────────────────────────
+# The bot changes heading 10-12 times a second in a grunt swarm (7 reversals), walking 16% of its path as net
+# displacement. K = 0 off; K = 3 blocks reversals (>= 135 degrees from the last SENT heading), K = 2 also blocks
+# 90-degree turns. A blocked turn is replaced by the last heading when that heading is itself safe (clearance >=
+# CLEAR_DANGER) and the FSM's new heading does not beat it by VSEARCH_ANTI_DITHER_MARGIN px, and the last heading
+# is not about to run into the arena border (3 steps). With VSEARCH_ANTI_DITHER_NG = N > 0 it only applies with
+# >= N grunts within 150 px (a swarm), so ordinary waves are untouched.
+ANTI_DITHER = int(os.environ.get("VSEARCH_ANTI_DITHER", "0"))
+ANTI_DITHER_MARGIN = float(os.environ.get("VSEARCH_ANTI_DITHER_MARGIN", "12"))
+ANTI_DITHER_NG = int(os.environ.get("VSEARCH_ANTI_DITHER_NG", "0"))
+ANTI_DITHER_R = 150.0
+LAST_MV = 0
+AD_STATS = {}
+
+
+def set_anti_dither(k=None, margin=None, ng=None) -> None:
+    """Set the anti-dither knobs after import (tests, A/B) and forget the last heading."""
+    global ANTI_DITHER, ANTI_DITHER_MARGIN, ANTI_DITHER_NG
+    if k is not None:
+        ANTI_DITHER = int(k)
+    if margin is not None:
+        ANTI_DITHER_MARGIN = float(margin)
+    if ng is not None:
+        ANTI_DITHER_NG = int(ng)
+    reset_dither_state()
+
+
+def reset_dither_state() -> None:
+    global LAST_MV
+    LAST_MV = 0
+
+
+def _anti_dither(px, py, fsm_mv, clr, xs, ys, nm):
+    """The heading to treat as the FSM's after the anti-dither filter (see the knob comment)."""
+    prev = LAST_MV
+    if prev < 1 or fsm_mv == prev or _angdist(fsm_mv, prev) < ANTI_DITHER:
+        return fsm_mv
+    if ANTI_DITHER_NG > 0:
+        r2 = ANTI_DITHER_R * ANTI_DITHER_R
+        if sum(1 for n, x, y in zip(nm, xs, ys) if n == "Grunt" and (x - px) ** 2 + (y - py) ** 2 <= r2) < ANTI_DITHER_NG:
+            return fsm_mv
+    dx, dy = DXY[prev]
+    if not (PX_MIN < px + 3 * dx < PX_MAX and PY_MIN < py + 3 * dy < PY_MAX):
+        return fsm_mv                                   # the last heading runs into the border
+    if clr[prev - 1] >= CLEAR_DANGER and clr[fsm_mv - 1] < clr[prev - 1] + ANTI_DITHER_MARGIN:
+        AD_STATS["kept"] = AD_STATS.get("kept", 0) + 1
+        return prev
+    return fsm_mv
+# ── end VSEARCH_ANTI_DITHER ──────────────────────────────────────────────────────────────────────
+
+
 # Fire-target gating (2026-11, opt-in A/B, both default OFF; the FSM has its own
 # copies, see robotron_fsm.HULK_CLOSING / SKIP_RECEDING): FIREPLAN and FIRE_ALT
 # may not aim at a hulk that is walking away, nor at a spark / tank shell flying
@@ -491,6 +542,8 @@ def _clearance_search_impl(sprites, fsm_mv, first_fire):
         inward = inward_heading(px, py)
         if clr[inward - 1] >= CLEAR_DANGER:
             fsm_mv = inward
+    if ANTI_DITHER > 0:                            # VSEARCH_ANTI_DITHER (block of its own above)
+        fsm_mv = _anti_dither(px, py, fsm_mv, clr, xs, ys, nm)
     v_fsm = clr[fsm_mv - 1]
     if v_fsm >= CLEAR_DANGER:                      # FSM heading is safe enough — trust it
         return fsm_mv, first_fire
@@ -555,6 +608,9 @@ def clearance_search(sprites, fsm_mv, first_fire):
     """Guarded multi-step clearance override (see _clearance_search_impl),
     plus the opt-in FIRE_ALT fire-direction alternation."""
     mv, fire = _clearance_search_impl(sprites, fsm_mv, first_fire)
+    if ANTI_DITHER > 0:
+        global LAST_MV
+        LAST_MV = mv
     if FIRE_ALT:
         fire = _alternate_fire(sprites, fire, mv)
     return mv, fire
