@@ -78,7 +78,7 @@ class PreloadTest(unittest.TestCase):
         import re
         pkg = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         src = ""
-        for name in ("engine/clearance_planner.py", "engine/robotron_fsm.py", "brain.py",
+        for name in ("engine/clearance_planner.py", "engine/robotron_fsm.py", "engine/spare_grunt.py", "brain.py",
                      "engine/grunt_open.py", "engine/missile_knobs.py"):
             with open(os.path.join(pkg, name), encoding="utf-8") as f:
                 src += f.read()

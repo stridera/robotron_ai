@@ -199,6 +199,7 @@ def play_game(env, brain, arm, game_id, out_path, stepcap, rng, cap_wave,
             if ept is not None:
                 ept.death(steps, prev_wave, px, py, last_cmd,
                           [(n, *_gxgy_to_pixel(gx, gy)) for _a, n, gx, gy in ents])
+            getattr(brain, 'note_death', lambda: None)()   # save-mode counter: mode at the time of death
             brain.reset(new_wave=False)               # harness resets on death (same wave)
             hist.clear()
             last_mv = 0
