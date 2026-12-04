@@ -53,6 +53,7 @@ VEL_ALPHA = float(os.environ.get("ROBOTRON_VEL_EMA_ALPHA", "0.5"))
 TICK_SCALE = FRAMESKIP / 4.0
 ACT_STEPS = int(round(ACT_FRAMES / FRAMESKIP))
 NEUTRAL = -1
+TRACE = os.environ.get("LAB_TRACE", "0") == "1"      # per-tick trace beside the jsonl (reads only; no effect on play)
 assert FRAMESKIP == 4, "package brain is tuned in 15 Hz ticks; keep LAB_FRAMESKIP=4"
 
 
@@ -142,7 +143,7 @@ def play_game(env, brain, arm, game_id, out_path, stepcap, rng, cap_wave,
             rows.append(row)
 
     wall = wallstats.WallTracker(game_id)            # wall-death instrument (docs/MAME_LAB.md)
-    ept = trace_ep.EpTrace(game_id) if os.environ.get("LAB_TRACE") == "1" else None   # per-tick trace (off by default)
+    ept = trace_ep.EpTrace(game_id) if TRACE else None   # LAB_TRACE=1: per-tick trace (off by default; trace_ep.py)
     last_cmd = 0
     save0 = dict(getattr(brain, 'save_stats', {}))   # FSM_SAVE_GRUNT counters at game start
     while steps < stepcap:
@@ -173,7 +174,7 @@ def play_game(env, brain, arm, game_id, out_path, stepcap, rng, cap_wave,
             last_cmd = action[0]
             ept.tick(steps, prev_wave, px, py, action[0], action[1],
                      [(n, *_gxgy_to_pixel(gx, gy)) for _a, n, gx, gy in ents],
-                     getattr(getattr(brain, 'breakout', None), 'mode', 0))
+                     getattr(getattr(brain, 'breakout', None), 'mode', 0), prev_score)
         act_q.append(action)
         mv_now, fr_now = act_q.popleft()
         if mv_now == 0:
@@ -283,6 +284,9 @@ def main():
     env = MameRobotronEnv(rank=0, base_port=args.port, frameskip=FRAMESKIP,
                           reset_pool=[0], obs_mode="slot")
     from robotron_ai.engine import clearance_planner as cpl
+    for _var, _attr in (("LAB_THREAT_SCALE_INJECT", "THREAT_SCALE_INJECT"), ("LAB_FIRE_SCALE_INJECT", "FIRE_SCALE_INJECT")):
+        if os.environ.get(_var):      # lab-only: commit the console's double tick scaling at this factor (docs/MAME_LAB.md)
+            setattr(cpl, _attr, float(os.environ[_var]))
     print(f"[lab] PKG brain={brain_mod.__file__} arm={args.arm} port={args.port} K={K} comp={COMP} "
           f"act_frames={ACT_FRAMES} drop={DROP} pdrop={PDROP} noise={NOISE} lead={LEAD} lag={LAG} "
           f"| planner danger={cpl.CLEAR_DANGER} margin={cpl.CLEAR_MARGIN} fireplan={cpl.FIREPLAN} "

@@ -4,6 +4,8 @@ mame_lab_pkg.py feeds an EpTrace one record per in-play decision tick and one pe
 `<stem>.jsonl.trace` (JSON lines: kind "t" tick, "d" death). Nothing here is read by the decision.
 
   t: [step, wave, x, y, mv, fr, ng100, oct150, ng150, nearest_grunt_px, mode, all_grunts]   (mode: 0, 1 breakout, 2 evade; player position BEFORE the step)
+     plus "sc" (score) and "e" ([[name, x, y]] of every entity, integer pixels) for missile_signatures.py, which converts
+     these records back to its own per-tick form (one trace implementation serves both the opening and the missile tools)
   d: step, wave, x, y, mv (the last command), ents = [[name, x, y]] of the non-family entities within 250 px
 signature.py turns these into the console-style opening statistics (docs/MAME_LAB.md).
 """
@@ -37,10 +39,11 @@ class EpTrace:
         self.game = game_id
         self.lines = []
 
-    def tick(self, step, wave, x, y, mv, fr, ents, mode=0):
+    def tick(self, step, wave, x, y, mv, fr, ents, mode=0, score=0):
         """ents = [(name, x, y)] in planner pixels."""
         n100, o150, n150, near = enclosure(x, y, ents)
-        self.lines.append(dict(k="t", v=[step, wave, round(x, 1), round(y, 1), mv, fr, n100, o150, n150, near, mode, sum(1 for e in ents if e[0] == "Grunt")]))
+        self.lines.append(dict(k="t", v=[step, wave, round(x, 1), round(y, 1), mv, fr, n100, o150, n150, near, mode, sum(1 for e in ents if e[0] == "Grunt")],
+                               sc=score, e=[[n, round(ex), round(ey)] for n, ex, ey in ents]))
 
     def death(self, step, wave, x, y, mv, ents):
         near = [[n, round(ex, 1), round(ey, 1)] for n, ex, ey in ents

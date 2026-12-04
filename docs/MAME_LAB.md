@@ -313,3 +313,37 @@ numbers are censored by lives while these are not.
 * One-wave episodes cannot show anything that needs several waves (e.g. lives gained on earlier waves); that is the point.
 * Deaths per wave are conditional on lives: 9 header lives make censoring negligible for these waves; the natural-mix runs above are the
   comparison with natural lab games.
+
+
+## Missile lab (2026-12-03)
+
+Tools added for the cruise-missile round (`WHAT_WE_TRIED.md`, "The Dec 3 missile round"):
+
+* `LAB_TRACE=1` (`--a-env LAB_TRACE=1` / `--b-env`): `mame_lab_pkg.py` writes `<stem>.jsonl.trace` through `trace_ep.py` (the same
+  implementation serves the opening tools above): one `"t"` line per in-play tick (step, wave, player xy, the move/fire the brain chose, the opening
+  statistics, plus `sc` = score and `e` = all entities `[name, x, y]` in integer pixels) and a `"d"` line at each death. `missile_signatures.py` converts these
+  lines to its per-tick form. It only reads state.
+* `missile_signatures.py DIR [DIR ...] --arm base`: the console's missile death signatures on those traces (missile share of deaths, stalled-before-death
+  share, per-tick hazard stalled against moving, on-lane fire share, shots that meet nothing, wall share), console figures printed beside them.
+* `missile_screen.py DIR [DIR ...]`: paired one-wave screen summary (deaths, missile deaths, score, rescues, lives economy = score / 25000 - deaths, each with a
+  95% bootstrap interval); only trials valid in both arms count, so a reused 300-episode arm A is cut to the B trials.
+* `run_ab.py --b-port-offset N`: arm B's port = port base + N + trial, so several B arms can share one reused A (their ports must differ; a reused A needs the
+  stored cell's port base).
+* Brain counters for the missile knobs land in the walllog `save` record (`mk_lane_fires`, `mk_stalls`, `mk_committed_ticks`, `mk_released`, `mk_no_free`).
+
+Gondor recipe (used for all runs; verified bit-identical to minastirith): venv `~/robotron_wall_1113/labv/bin/python`, `MAMELAB_RL=~/robotron_wall_1113/rl`
+(`mame_gym` identical to minastirith's by md5), `MAMELAB_DEV=~/robotron_wall_1113/dev`, a `pin_checkout.sh` export rsynced to `~/robotron_dec03/ck/`. Parity:
+20 seeds of the W30 ACT 4 base cell (seed base 20261203) rerun on gondor matched the stored minastirith episodes 20/20 (`same_games.py --strict`, game line, per-wave
+rows, walllogs). A knob-less B arm of the final code reproduced the stored base cells exactly (60 episodes on W30 and W40, paired difference 0.000).
+
+## Tick-scale injection (2026-12-03)
+
+The lab runs at k = 1 (one decision per nominal 66.7 ms tick); the console decides every 57-58 ms (k = 0.85-0.87). The lab cannot run the console's tick, but it can run the
+console's error: two lab-only switches reproduce the unit mistakes at a chosen factor. `mame_lab_pkg.py` copies the env vars onto the planner module
+(`cpl.THREAT_SCALE_INJECT`, `cpl.FIRE_SCALE_INJECT`); the bot reads them only when set, so the golden hash and every run without them are unchanged.
+
+* `LAB_THREAT_SCALE_INJECT=f`: the planner multiplies tracked threat velocities by f (the console does this with f = k). Use as `--b-env "LAB_THREAT_SCALE_INJECT=0.864"`.
+* `LAB_FIRE_SCALE_INJECT=f`: the fire side (`_alternate_fire` threat velocity, `_player_vel` division, laser-lead flight time) uses f where the console uses k.
+* The two are independent. The operator fixes are `VSEARCH_THREAT_TICK_FIX=1` and `VSEARCH_FIRE_TICK_FIX=1`; they override an injection.
+* Console ratios: `analysis_base4/tickscale_measure.py SESSION_DIR` (minastirith).
+* Paired runs: `run_ab.py --a-from <stored base> --b-port-offset N --b-env ...`; `killer_shift.py DIR [--band 5 25] [--per-wave]` shows which killers change.
