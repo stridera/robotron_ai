@@ -38,6 +38,7 @@ os.environ.setdefault("FSM_RESCUE_SEEK", "1")
 from .engine import robotron_fsm as fsm                       # noqa: E402
 from .engine import clearance_planner as cp                    # noqa: E402
 from .engine import grunt_open as go                           # noqa: E402
+from .engine import missile_knobs as mk                        # noqa: E402  (cruise-missile knobs, 2026-12)
 from .engine.clearance_planner import (clearance_search, DXY,  # noqa: E402
                                        set_margins, set_fireplan, set_fire_alt,
                                        set_fire_exclude, _dir_toward)
@@ -324,6 +325,7 @@ class ChampionBrain:
         if not _USER_PINNED_FALLBACK_REACH:
             FIRE_FALLBACK_REACH = VISION_FIRE_FALLBACK_REACH if use_coaster else 0.0
         self.last_mv = 0
+        self.mk = mk.StallState()         # FSM_MISSILE_STALL position history / commitment
         self.save_tick_scale = 1.0        # harness TickDurations keeps this = duration_scale
         self.save_stats = {}              # lifetime counters for the lab (never read by the decision)
         self.breakout = go.Breakout(self.save_stats)     # FSM_BREAKOUT / FSM_SWARM_EVADE (engine/grunt_open.py); idle unless a knob is on
@@ -358,6 +360,7 @@ class ChampionBrain:
         if self.coaster is not None:
             self.coaster.reset()
         self.last_mv = 0
+        self.mk.reset()
         self._save_reset()
         cp.reset_wall_state()                 # FSM_WALL_LEAVE dwell / leaving mode
         self.breakout.reset(new_wave)         # grunt-opening knobs: forget the committed corridor (and the wave latch on a new wave)
@@ -376,7 +379,8 @@ class ChampionBrain:
     def _player_vel(self):
         """Player velocity, px per NOMINAL tick, from the last command."""
         vx, vy = DXY.get(self.last_mv, (0.0, 0.0))
-        return vx / cp.TICK_SCALE, vy / cp.TICK_SCALE
+        k = cp.fire_k()          # TICK_SCALE (the console today), 1.0 with VSEARCH_FIRE_TICK_FIX, or the lab injection
+        return vx / k, vy / k
 
     def _save_grunt(self, px, py, others):
         """FSM_SAVE_GRUNT state machine. Returns (0 off | 1 protect | 2 hold,
@@ -449,10 +453,20 @@ class ChampionBrain:
                 skip.add((s[0], s[1], s[2]))
         return {'closing': closing, 'skip': skip, 'vel': vel}
 
+    def _laser_ppt(self):
+        """Laser px per decision tick for the aim lead v*d/ppt. 56 px is per NOMINAL tick; a velocity per decision
+        tick needs the flight time in decision ticks, d/(56 k): VSEARCH_FIRE_TICK_FIX. (Lab injection: x 1/f.)"""
+        if cp.FIRE_TICK_FIX:
+            return LASER_PX_PER_TICK * cp.TICK_SCALE
+        if cp.FIRE_SCALE_INJECT is not None:
+            return LASER_PX_PER_TICK / cp.FIRE_SCALE_INJECT
+        return LASER_PX_PER_TICK
+
     def _lined_up_fire(self, px, py, others, protected=()):
         """FIRE_FALLBACK_REACH: direction of the nearest killable within reach
         that is lined up with one of the 8 fire directions, else 0."""
         pvx, pvy = self._player_vel()
+        lppt = self._laser_ppt()
         best = None
         for s in others:
             if s[2] in _NO_FALLBACK_AIM or (s[0], s[1], s[2]) in protected:
@@ -463,7 +477,7 @@ class ChampionBrain:
             if fsm.SKIP_RECEDING and cp.projectile_receding(
                     s[2], px, py, pvx, pvy, s[0], s[1], s[3], s[4]):
                 continue
-            lx, ly = s[0] + s[3] * d / LASER_PX_PER_TICK, s[1] + s[4] * d / LASER_PX_PER_TICK
+            lx, ly = s[0] + s[3] * d / lppt, s[1] + s[4] * d / lppt
             ang = math.degrees(math.atan2(ly - py, lx - px))
             if abs((ang + 22.5) % 45.0 - 22.5) <= FALLBACK_LINE_DEG and (best is None or d < best[0]):
                 best = (d, _dir_toward(px, py, lx, ly))
@@ -473,6 +487,7 @@ class ChampionBrain:
         """FIRE_FALLBACK_AIM: direction of the nearest (mode 1) or best-aligned (mode 2) killable
         target at any range, else 0 (caller keeps the move-direction fire)."""
         pvx, pvy = self._player_vel()
+        lppt = self._laser_ppt()
         cands = []                                  # (distance, angular error, direction)
         for s in others:
             if s[2] in _NO_FALLBACK_AIM or (s[0], s[1], s[2]) in protected:
@@ -483,7 +498,7 @@ class ChampionBrain:
             if fsm.SKIP_RECEDING and cp.projectile_receding(
                     s[2], px, py, pvx, pvy, s[0], s[1], s[3], s[4]):
                 continue
-            lx, ly = s[0] + s[3] * d / LASER_PX_PER_TICK, s[1] + s[4] * d / LASER_PX_PER_TICK
+            lx, ly = s[0] + s[3] * d / lppt, s[1] + s[4] * d / lppt
             ang = math.degrees(math.atan2(ly - py, lx - px))
             cands.append((d, abs((ang + 22.5) % 45.0 - 22.5), _dir_toward(px, py, lx, ly)))
         if not cands:
@@ -534,7 +549,29 @@ class ChampionBrain:
         mv, fr = clearance_search(sprites, mv, fr)
         if go.BREAKOUT:
             mv = self.breakout.post(mv)
+        if save != 2 and mk.active():
+            mv, fr = self._missile_knobs(sprites, px, py, mv, fr)
         return (mv, 0) if save == 2 else (mv, fr)
+
+    # ── cruise-missile knobs (FSM_MISSILE_STALL, FSM_MISSILE_LANE_R; engine/missile_knobs.py) ──────────
+    def _missile_knobs(self, sprites, px, py, mv, fr):
+        """After the planner: anti-stall commitment on the move, missile-lane priority on the fire."""
+        if mk.STALL_TICKS > 0:
+            mv = self.mk.adjust(sprites, px, py, mv, cp.LAST_CLR, cp.CLEAR_DANGER, cp.DXY,
+                                (cp.PX_MIN, cp.PX_MAX, cp.PY_MIN, cp.PY_MAX))
+        if mk.LANE_R > 0:
+            if self.mk.gap > 0:
+                self.mk.gap -= 1
+            else:
+                new = mk.lane_fire(sprites, px, py, fr)
+                if new != fr:
+                    fr = cp.LAST_FIRE = new   # the alternation continues from the lane we just fired
+                    self.mk.gap = mk.LANE_GAP
+                    self.mk.stats["lane_fires"] = self.mk.stats.get("lane_fires", 0) + 1
+        for k, v in self.mk.stats.items():    # lab counters (walllog "save" record; never read by a decision)
+            self.save_stats["mk_" + k] = v
+        return mv, fr
+    # ── end cruise-missile knobs ──
 
     def blind_tick(self, entities):
         """Feed a tick where the PLAYER box was missed but enemies were seen.
@@ -553,6 +590,8 @@ class ChampionBrain:
         """player_xy = (px, py) planner; entities = [(px, py, name)] planner.
         Returns (move, fire) directions 1..8."""
         cur = list(entities)
+        if mk.STALL_TICKS > 0:
+            self.mk.push(player_xy)
         # Projectile classes go through the track-and-coast layer (it owns
         # their identity AND velocity); everything else keeps the
         # consecutive-frame VelocityTracker.

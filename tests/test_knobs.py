@@ -79,7 +79,7 @@ class PreloadTest(unittest.TestCase):
         pkg = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         src = ""
         for name in ("engine/clearance_planner.py", "engine/robotron_fsm.py", "brain.py",
-                     "engine/grunt_open.py"):
+                     "engine/grunt_open.py", "engine/missile_knobs.py"):
             with open(os.path.join(pkg, name), encoding="utf-8") as f:
                 src += f.read()
         found = dict(re.findall(r"environ\.get\(['\"]([A-Z_0-9]+)['\"],\s*['\"]([^'\"]*)['\"]", src))

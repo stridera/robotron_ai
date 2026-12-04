@@ -247,6 +247,10 @@ ALWAYS_FIRE = _os.environ.get('FSM_ALWAYS_FIRE', '0') == '1'
 HULK_CLOSING = _os.environ.get('FSM_HULK_CLOSING', '0') == '1'
 SKIP_RECEDING = _os.environ.get('FSM_FIRE_SKIP_RECEDING', '0') == '1'
 CTX = None
+# FSM_MISSILE_FIRE_R (px, 0 = off; 2026-12): wider fire tier for cruise missiles. A missile within this
+# radius is a fire target at the projectile tier's place in the order (after the 103.6 px projectile tier
+# found nothing to shoot); missiles are the only projectile it applies to. Movement is never touched.
+MISSILE_FIRE_R = float(_os.environ.get('FSM_MISSILE_FIRE_R', '0'))
 # Anti-enforcer-spark knobs (2026-11, A/B candidates, all default OFF). Enforcer sparks
 # are the top killer. ROM facts (docs/ENEMY_MODEL.md): sparks never re-home, fixed
 # curvature, live 20-35 frames; enforcers re-aim only every <= 31 ticks.
@@ -883,6 +887,7 @@ def chooseOutputs(objectList):
     _skip = CTX.get('skip', ()) if _sr_on else ()
     nearestClosingHulk = INVALID    # nearest hulk that is closing in
     nearestFireProjectile = INVALID  # nearest projectile not flagged receding
+    nearestMissile = INVALID         # MISSILE_FIRE_R: nearest CruiseMissile
     adjacentHulkClosing = True
     adjacentProjectileSkipped = False
     kiteThreats = []    # KITE: enemy positions for the blocked-ahead check
@@ -944,6 +949,9 @@ def chooseOutputs(objectList):
             projectileDistance = getDistance(playerLocation, objX, objY)
             if DEBUG_LEVEL >= DEBUG_HIGH:
                 print(f"Enemy x {objX} y {objY} dist {projectileDistance} prior nearest Projectile {nearestProjectile}")
+            if MISSILE_FIRE_R > 0 and objType == 'CruiseMissile' and (
+                    nearestMissile == INVALID or projectileDistance[DISTANCE] < nearestMissile[DISTANCE]):
+                nearestMissile = projectileDistance
             if projectileDistance[DISTANCE] <= CLOSE_MOVE_PROJECTILE:
                 if DEBUG_LEVEL >= DEBUG_MED:
                     print(f"Projectile is CLOSE_MOVE {projectileDistance}")
@@ -1328,6 +1336,10 @@ def chooseOutputs(objectList):
                     fireStick = getFireStick(nearestProjectile)
                 if DEBUG_LEVEL >= DEBUG_LOW:
                     print(f"nearest Projectile is CLOSE_FIRE fire {fireStick} move {moveStick} player {playerLocation}")
+
+    if MISSILE_FIRE_R > 0 and fireStick == INVALID and nearestMissile != INVALID \
+            and nearestMissile[DISTANCE] <= MISSILE_FIRE_R:
+        fireStick = getFireStick(nearestMissile)        # wider missile fire tier (FSM_MISSILE_FIRE_R)
 
     if nearestChaseEnemy != INVALID:
         if nearestChaseEnemy[DISTANCE] <= CLOSE_MOVE_CHASE_ENEMY:

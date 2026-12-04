@@ -74,6 +74,47 @@ _FIRE_ALT_SKIP = frozenset(("Player", "Mikey", "Mommy", "Daddy", "Hulk"))
 # Both measured FLAT at 1.15-2.4x on vision — kept as env knobs, not defaults.
 SPARK_W = float(os.environ.get("VSEARCH_W_SPARK", "1.8"))
 ENF_W = float(os.environ.get("VSEARCH_W_ENF", "1.3"))
+# ── cruise-missile model knobs (2026-12; default off = bit-identical) ─────────────────────────
+# VSEARCH_W_MISSILE: danger weight of a cruise missile (grunt = 1; the model has used 1.6). Larger = the
+#   planner keeps farther from missiles.
+# VSEARCH_THREAT_TICK_FIX=1: do not multiply tracked threat velocities by TICK_SCALE. The tracker's
+#   velocities are px per DECISION tick (consecutive samples), and a planner step is one decision tick (the
+#   player moves DXY*k per step), so on a console whose tick adapts to k ~ 0.86 the threats were simulated
+#   14% slow (measured 11% short on console traces). In the lab k = 1 and this changes nothing.
+MISSILE_W = float(os.environ.get("VSEARCH_W_MISSILE", "1.6"))
+THREAT_TICK_FIX = os.environ.get("VSEARCH_THREAT_TICK_FIX", "0") == "1"
+# VSEARCH_MISSILE_STRAIGHT=K (steps, 0 = off): the ROM re-aims a cruise missile only every <= 8 ticks and it flies
+#   straight in between, but the planner's chaser model re-aims it every step. With K > 0 a missile flies
+#   along its tracked velocity for the first K simulated steps and chases only after that.
+MISSILE_STRAIGHT = int(os.environ.get("VSEARCH_MISSILE_STRAIGHT", "0"))
+# VSEARCH_FIRE_TICK_FIX=1: the same unit fix on the fire side. _alternate_fire compared the player's per-step move
+#   (DXY, already x k) with threat velocities x k again; brain._player_vel divided the player's step by k (px per
+#   nominal tick) against threat velocities in px per decision tick; the laser lead v*d/56 counted flight time in
+#   nominal ticks against a per-decision-tick velocity (needs d/(56 k)). All three are small (receding gate and
+#   a ~2 px aim lead) and vanish at k = 1.
+# THREAT_SCALE_INJECT / FIRE_SCALE_INJECT: LAB ONLY (mame_lab_pkg sets them from LAB_THREAT_SCALE_INJECT /
+#   LAB_FIRE_SCALE_INJECT). They make the lab, where k = 1, commit the console's double-scaling error with factor f:
+#   threat velocities x f in the planner dynamics (threats move f times too slowly against a correct player), and
+#   on the fire side threat velocity x f / player step / f / laser lead x f. None = off.
+# VSEARCH_PLAYER_STEP_MULT (default 1.0): factor on the player step DXY x k when the tick scale adapts (console only; the
+#   lab keeps k = 1 and is untouched). k comes from the MEDIAN decision period, but the player covers distance per MEAN
+#   period, which jitter pushes 1-2 ms higher: on the five console sessions the real step is 1.07-1.09 x DXY x k.
+PLAYER_STEP_MULT = float(os.environ.get("VSEARCH_PLAYER_STEP_MULT", "1.0"))
+FIRE_TICK_FIX = os.environ.get("VSEARCH_FIRE_TICK_FIX", "0") == "1"
+THREAT_SCALE_INJECT = None
+FIRE_SCALE_INJECT = None
+
+
+def fire_k() -> float:
+    """The factor the fire-side code (alternation gate, brain._player_vel) applies to threat velocities (and
+    divides the player step by): 1.0 with the fix, the lab injection if set, else TICK_SCALE (the console today)."""
+    if FIRE_TICK_FIX:
+        return 1.0
+    return TICK_SCALE if FIRE_SCALE_INJECT is None else FIRE_SCALE_INJECT
+
+
+LAST_CLR = None          # per-heading clearance (index d-1) of the last planner search with threats, else None
+# ── end cruise-missile model knobs ──
 
 # CLEAR_EXTENTS k (2026-11, opt-in A/B, 0 = off = byte-identical): the clearance is
 # measured between sprite CENTRES, but a hulk (14x16 ROM px) or an electrode is
@@ -361,7 +402,7 @@ def set_tick_scale(k: float) -> float:
         return TICK_SCALE
     TICK_SCALE = k
     for d, (x, y) in _DXY_NOMINAL.items():
-        DXY[d] = (x * k, y * k)
+        DXY[d] = (x * k * PLAYER_STEP_MULT, y * k * PLAYER_STEP_MULT)
     CLEAR_H_EFF = int(min(max(round(CLEAR_H / k), 3), 12))
     return k
 
@@ -421,7 +462,7 @@ def _classify_threat(name, vx, vy):
         return 1.8, False, spd, True
     if name == "CruiseMissile":
         # homes on the player, re-aims every <=8 ticks (asm:3082-3118)
-        return 1.6, True, _spd(spd, 6.0, 14.0), False
+        return MISSILE_W, True, _spd(spd, 6.0, 14.0), False
     if name == "EnforcerBullet":
         # spark: ballistic + fixed curvature, never re-homes (asm:2082-2087)
         return SPARK_W, False, spd, False
@@ -440,7 +481,7 @@ def _classify_threat(name, vx, vy):
     return 1.0, False, spd, False                    # Tank/Spheroid/other
 
 
-def _heading_clearance(px, py, T, d, H, return_argmin=False, proj=None):
+def _heading_clearance(px, py, T, d, H, return_argmin=False, proj=None, mstr=None):
     """Min weighted clearance if the player commits to heading d for H env-steps.
     T = (tx,ty,vx,vy,w,chase,spd,refl) numpy arrays. Chasers re-aim toward the
     player each step; reflectors mirror off walls with velocity negation
@@ -461,8 +502,9 @@ def _heading_clearance(px, py, T, d, H, return_argmin=False, proj=None):
             ax = ppx - tx; ay = ppy - ty
             dist = np.sqrt(ax * ax + ay * ay) + 1e-6
             step = spd / dist
-            tx = np.where(chase, tx + ax * step, tx + tvx)
-            ty = np.where(chase, ty + ay * step, ty + tvy)
+            ch = chase if (mstr is None or step_i >= MISSILE_STRAIGHT) else chase & ~mstr
+            tx = np.where(ch, tx + ax * step, tx + tvx)
+            ty = np.where(ch, ty + ay * step, ty + tvy)
         else:
             tx = tx + tvx; ty = ty + tvy
         if ASMDYN:
@@ -495,6 +537,8 @@ def _clearance_search_impl(sprites, fsm_mv, first_fire):
     """Guarded multi-step clearance override over pre-extracted sprites
     [(x, y, name, vx, vy), ...]. Keeps the FSM move unless its heading is in
     danger and a clearly-safer heading exists (minimal deviation)."""
+    global LAST_CLR
+    LAST_CLR = None
     player = next((s for s in sprites if s[2] == "Player"), None)
     if player is None:
         return fsm_mv, first_fire
@@ -510,7 +554,8 @@ def _clearance_search_impl(sprites, fsm_mv, first_fire):
         # player already moves DXY*k per step — threats must move v*k per
         # step too, or at a 30 Hz decision rate (k=0.5) every projectile
         # flies twice as fast in the simulation as on screen (2026-09-03).
-        svx, svy = s[3] * TICK_SCALE, s[4] * TICK_SCALE
+        _k = 1.0 if THREAT_TICK_FIX else (TICK_SCALE if THREAT_SCALE_INJECT is None else THREAT_SCALE_INJECT)
+        svx, svy = s[3] * _k, s[4] * _k
         wt, isch, speed, refl = _classify_threat(s[2], svx, svy)
         if wt <= 0.0:
             continue
@@ -537,13 +582,16 @@ def _clearance_search_impl(sprites, fsm_mv, first_fire):
             H = max(1, int(round(WALL_H / TICK_SCALE)))
     if WALL_PROJ_W > 0.0:
         proj = np.array([n in _WALL_PROJ_NAMES for n in nm], dtype=bool)
-    clr = [_heading_clearance(px, py, T, d, H, proj=proj) for d in range(1, 9)]
+    mstr = (np.array([n == "CruiseMissile" and math.hypot(vx, vy) > 2.0 for n, vx, vy in zip(nm, vxs, vys)], dtype=bool)
+            if MISSILE_STRAIGHT > 0 else None)          # a missile with no velocity estimate keeps chasing
+    clr = [_heading_clearance(px, py, T, d, H, proj=proj, mstr=mstr) for d in range(1, 9)]
     if leave:                                      # FSM_WALL_LEAVE: hand the planner the inward heading
         inward = inward_heading(px, py)
         if clr[inward - 1] >= CLEAR_DANGER:
             fsm_mv = inward
     if ANTI_DITHER > 0:                            # VSEARCH_ANTI_DITHER (block of its own above)
         fsm_mv = _anti_dither(px, py, fsm_mv, clr, xs, ys, nm)
+    LAST_CLR = clr
     v_fsm = clr[fsm_mv - 1]
     if v_fsm >= CLEAR_DANGER:                      # FSM heading is safe enough — trust it
         return fsm_mv, first_fire
@@ -555,7 +603,7 @@ def _clearance_search_impl(sprites, fsm_mv, first_fire):
     else:
         best_d = fsm_mv
     if FIREPLAN:
-        _, bi = _heading_clearance(px, py, T, best_d, H, return_argmin=True, proj=proj)
+        _, bi = _heading_clearance(px, py, T, best_d, H, return_argmin=True, proj=proj, mstr=mstr)
         bx, by = float(T[0][bi]), float(T[1][bi])
         if nm[bi] != "Hulk" or ((bx - px) ** 2 + (by - py) ** 2) <= FIREPLAN_HULK_R ** 2:
             if not (HULK_CLOSING or SKIP_RECEDING or FIRE_EXCLUDE) or not _fire_blocked(
@@ -593,7 +641,7 @@ def _alternate_fire(sprites, fire, mv=0):
                 if d2 > r2 or d2 < 1.0:
                     continue
                 if gate and _fire_blocked(s[2], (s[0], s[1], s[2]), px, py, pvx, pvy, s[0], s[1],
-                                          s[3] * TICK_SCALE, s[4] * TICK_SCALE):
+                                          s[3] * fire_k(), s[4] * fire_k()):
                     continue
                 dd = _dir_toward(px, py, s[0], s[1])
                 if dd != fire and (best is None or d2 < best[0]):
