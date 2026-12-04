@@ -83,6 +83,10 @@ ENF_W = float(os.environ.get("VSEARCH_W_ENF", "1.3"))
 #   14% slow (measured 11% short on console traces). In the lab k = 1 and this changes nothing.
 MISSILE_W = float(os.environ.get("VSEARCH_W_MISSILE", "1.6"))
 THREAT_TICK_FIX = os.environ.get("VSEARCH_THREAT_TICK_FIX", "0") == "1"
+# VSEARCH_MISSILE_STRAIGHT=K (steps, 0 = off): the ROM re-aims a cruise missile only every <= 8 ticks and it flies
+#   straight in between, but the planner's chaser model re-aims it every step. With K > 0 a missile flies
+#   along its tracked velocity for the first K simulated steps and chases only after that.
+MISSILE_STRAIGHT = int(os.environ.get("VSEARCH_MISSILE_STRAIGHT", "0"))
 LAST_CLR = None          # per-heading clearance (index d-1) of the last planner search with threats, else None
 # ── end cruise-missile model knobs ──
 
@@ -400,7 +404,7 @@ def _classify_threat(name, vx, vy):
     return 1.0, False, spd, False                    # Tank/Spheroid/other
 
 
-def _heading_clearance(px, py, T, d, H, return_argmin=False, proj=None):
+def _heading_clearance(px, py, T, d, H, return_argmin=False, proj=None, mstr=None):
     """Min weighted clearance if the player commits to heading d for H env-steps.
     T = (tx,ty,vx,vy,w,chase,spd,refl) numpy arrays. Chasers re-aim toward the
     player each step; reflectors mirror off walls with velocity negation
@@ -421,8 +425,9 @@ def _heading_clearance(px, py, T, d, H, return_argmin=False, proj=None):
             ax = ppx - tx; ay = ppy - ty
             dist = np.sqrt(ax * ax + ay * ay) + 1e-6
             step = spd / dist
-            tx = np.where(chase, tx + ax * step, tx + tvx)
-            ty = np.where(chase, ty + ay * step, ty + tvy)
+            ch = chase if (mstr is None or step_i >= MISSILE_STRAIGHT) else chase & ~mstr
+            tx = np.where(ch, tx + ax * step, tx + tvx)
+            ty = np.where(ch, ty + ay * step, ty + tvy)
         else:
             tx = tx + tvx; ty = ty + tvy
         if ASMDYN:
@@ -500,7 +505,9 @@ def _clearance_search_impl(sprites, fsm_mv, first_fire):
             H = max(1, int(round(WALL_H / TICK_SCALE)))
     if WALL_PROJ_W > 0.0:
         proj = np.array([n in _WALL_PROJ_NAMES for n in nm], dtype=bool)
-    clr = [_heading_clearance(px, py, T, d, H, proj=proj) for d in range(1, 9)]
+    mstr = (np.array([n == "CruiseMissile" and math.hypot(vx, vy) > 2.0 for n, vx, vy in zip(nm, vxs, vys)], dtype=bool)
+            if MISSILE_STRAIGHT > 0 else None)          # a missile with no velocity estimate keeps chasing
+    clr = [_heading_clearance(px, py, T, d, H, proj=proj, mstr=mstr) for d in range(1, 9)]
     if leave:                                      # FSM_WALL_LEAVE: hand the planner the inward heading
         inward = inward_heading(px, py)
         if clr[inward - 1] >= CLEAR_DANGER:
@@ -517,7 +524,7 @@ def _clearance_search_impl(sprites, fsm_mv, first_fire):
     else:
         best_d = fsm_mv
     if FIREPLAN:
-        _, bi = _heading_clearance(px, py, T, best_d, H, return_argmin=True, proj=proj)
+        _, bi = _heading_clearance(px, py, T, best_d, H, return_argmin=True, proj=proj, mstr=mstr)
         bx, by = float(T[0][bi]), float(T[1][bi])
         if nm[bi] != "Hulk" or ((bx - px) ** 2 + (by - py) ** 2) <= FIREPLAN_HULK_R ** 2:
             if not (HULK_CLOSING or SKIP_RECEDING or FIRE_EXCLUDE) or not _fire_blocked(

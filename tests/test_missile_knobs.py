@@ -24,7 +24,8 @@ def _missile(x, y, vx=0.0, vy=0.0):
 
 def _off():
     _all_off()
-    mk.LANE_R, mk.LANE_W, mk.LANE_GAP, mk.LANE_URGENT = 0.0, 10.0, 0, 0.0
+    mk.LANE_R, mk.LANE_W, mk.LANE_GAP, mk.LANE_URGENT, mk.LANE_EMPTY = 0.0, 10.0, 0, 0.0, False
+    cp.MISSILE_STRAIGHT = 0
     mk.STALL_TICKS, mk.STALL_N, mk.STALL_R = 0, 3, 150.0
     fsm.MISSILE_FIRE_R = 0.0
     cp.MISSILE_W = 1.6
@@ -45,7 +46,7 @@ class RegistryTest(unittest.TestCase):
         for k, d in (("FSM_MISSILE_LANE_R", "0"), ("FSM_MISSILE_FIRE_R", "0"), ("FSM_MISSILE_STALL", "0"),
                      ("VSEARCH_THREAT_TICK_FIX", "0"), ("FSM_MISSILE_LANE_W", "10"), ("FSM_MISSILE_STALL_N", "3"),
                      ("FSM_MISSILE_STALL_R", "150"), ("VSEARCH_W_MISSILE", "1.6"), ("FSM_MISSILE_LANE_GAP", "0"),
-                     ("FSM_MISSILE_LANE_URGENT", "0")):
+                     ("FSM_MISSILE_LANE_URGENT", "0"), ("FSM_MISSILE_LANE_EMPTY", "0"), ("VSEARCH_MISSILE_STRAIGHT", "0")):
             self.assertEqual(knobs.REGISTRY[k][0], d)
         self.assertEqual((mk.LANE_R, mk.STALL_TICKS, fsm.MISSILE_FIRE_R, cp.MISSILE_W, cp.THREAT_TICK_FIX),
                          (0.0, 0, 0.0, 1.6, False))
@@ -125,6 +126,13 @@ class LaneFireTest(Base):
         self.assertNotEqual(fires[1], 3)                       # the gap tick: the grunt's lane (or the alternation)
         self.assertEqual(fires[2], 3)
         self.assertEqual(self.b.save_stats["mk_lane_fires"], 2)
+
+    def test_empty_only_replaces_a_shot_that_meets_nothing(self):
+        sp = [P, _missile(404, 254, -8.0, 0.0), (300.0, 330.0, "Grunt", 0.0, 0.0), (150.0, 250.0, "Mommy", 0.0, 0.0)]
+        self.assertEqual(mk.lane_fire(sp, 300, 250, 5, r=120, empty=True), 5)      # S lane holds the grunt: keep it
+        self.assertEqual(mk.lane_fire(sp, 300, 250, 1, r=120, empty=True), 3)      # N lane is empty: take the missile
+        self.assertEqual(mk.lane_fire(sp, 300, 250, 7, r=120, empty=True), 3)      # only a civilian on W: not a useful shot
+        self.assertEqual(mk.lane_fire(sp, 300, 250, 0, r=120, empty=True), 3)      # no fire at all
 
     def test_save_hold_still_releases_fire(self):
         mk.LANE_R = 120.0
@@ -269,6 +277,27 @@ class ModelKnobsTest(Base):
         self.assertNotEqual(out[(0.86, False)], out[(0.86, True)])
         # at k < 1 the fix makes the chasing missile faster -> running away from it (W) is less clear than before
         self.assertLess(out[(0.86, True)][6], out[(0.86, False)][6])
+
+    def test_straight_missile_flies_on_before_it_chases(self):
+        # missile 100 px E moving N at 10 px/tick; the player runs E past it. Chasing, it veers toward the player;
+        # straight, it keeps going north, so the planner sees more clearance on the heading that crosses its path.
+        sp = [P, _missile(400, 250, 0.0, -10.0)]
+        cp._clearance_search_impl(sp, 3, 3)
+        base = list(cp.LAST_CLR)
+        cp.MISSILE_STRAIGHT = 4
+        cp._clearance_search_impl(sp, 3, 3)
+        self.assertNotEqual(base, list(cp.LAST_CLR))
+        cp.MISSILE_STRAIGHT = 0
+        cp._clearance_search_impl(sp, 3, 3)
+        self.assertEqual(base, list(cp.LAST_CLR))                       # off is off
+
+    def test_straight_ignores_missiles_without_a_velocity_estimate(self):
+        sp = [P, _missile(400, 250, 0.0, 0.0)]
+        cp._clearance_search_impl(sp, 3, 3)
+        base = list(cp.LAST_CLR)
+        cp.MISSILE_STRAIGHT = 4
+        cp._clearance_search_impl(sp, 3, 3)
+        self.assertEqual(base, list(cp.LAST_CLR))
 
     def test_last_clr_is_none_without_threats(self):
         cp._clearance_search_impl([P], 3, 3)

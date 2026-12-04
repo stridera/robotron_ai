@@ -123,6 +123,11 @@ REGISTRY = OrderedDict([
                                     "and alternation before overriding again (a held direction fires only every 8 frames)")),
     ("FSM_MISSILE_LANE_URGENT", ("0", "px, 0 = off. No missile-lane override while a non-missile killable hostile "
                                       "(grunt, prog, enforcer, spark...) is this close to the player. Try 70")),
+    ("FSM_MISSILE_LANE_EMPTY", ("0", "1 = the missile-lane override replaces only a shot that would meet nothing "
+                                     "(no non-family entity on the lane the normal logic chose)")),
+    ("VSEARCH_MISSILE_STRAIGHT", ("0", "steps, 0 = off. The planner flies a cruise missile straight along its tracked "
+                                       "velocity for this many simulated steps before it starts chasing (the ROM re-aims "
+                                       "missiles only every <= 8 ticks). Try 2, 4")),
     ("FSM_MISSILE_FIRE_R", ("0", "px, 0 = off. Wider fire tier for cruise missiles (the normal projectile tier is "
                                  "~104 px): a missile this close is shot at when nothing nearer was. Try 150")),
     ("FSM_MISSILE_STALL", ("0", "ticks, 0 = off. Anti-stall under a missile swarm: with >= 3 missiles visible, the "
