@@ -799,6 +799,56 @@ small don't change play.
 
 </details>
 
+<details>
+<summary><a id="dec03-missile-round"></a>❌ <b>The Dec 3 missile round</b>: fire the lane a cruise missile sits on, break a stall in a missile swarm, shoot missiles from farther, change how the planner flies them. Fifteen mini-screen arms, two full screens, none better than base</summary>
+
+**The ideas** (default-off knobs, written from the console traces: 569 fatal missiles, `analysis_base4/missile_*.txt`).
+The fatal missile sits on a fire lane two ticks in three but is shot at on one in three, and 41% of fatal encounters are stalls.
+
+- **Missile-lane fire priority** (`FSM_MISSILE_LANE_R`, `_W`, `_GAP`, `_URGENT`, `_EMPTY`): fire the lane a missile within R px
+  sits on (within W px of the lane), ahead of other targets and exempt from fire alternation.
+- **Wider missile fire tier** (`FSM_MISSILE_FIRE_R` 150): the FSM's 104 px projectile tier, for missiles only.
+- **Anti-stall under a swarm** (`FSM_MISSILE_STALL`, `_N`, `_R`): 3+ missiles visible, nearest within 150 px, under 30 px travelled in
+  8 ticks, a free heading: commit to it for 3-4 ticks, diagonals preferred.
+- **Planner missile model** (`VSEARCH_W_MISSILE`, `VSEARCH_MISSILE_STRAIGHT`): missile danger weight (1.6); fly a missile straight along
+  its velocity for K steps before it chases (the ROM re-aims only every 8 ticks or less).
+- **Threat tick-scale fix** (`VSEARCH_THREAT_TICK_FIX`): see below; not testable in the lab.
+
+**First check: the lab shows the same failure.** 60 base episodes each, ACT 4 (`tools/mamelab/missile_signatures.py` on `LAB_TRACE=1`
+traces): missile deaths 63% (W30) and 50% (W40) of deaths; 44.6% / 41.0% of fatal missiles come after a stall (console 41%); with a missile
+within 60 px the death rate over the next 3 ticks is 13.7% / 14.1% stalled against 7.3% / 8.1% moving (console 25.5% against 8.8%);
+a missile within 120 px on a lane gets that lane fired on 33.9% / 32.8% of ticks (console 38%); 6.3-6.7 missiles visible at the hit (console 6);
+46% / 44% of shots meet nothing (console 55%); 61% / 67% of missile deaths within 50 px of a wall (console 59%). The lab reproduces the
+signatures, so the lab is a fair test of these knobs.
+
+**The test.** Single-wave episodes (9 lives), ACT 4, seed base 20261203, arm A = the stored base cells (the null run of the new code was bit-identical to them).
+Mini screens: 100 paired episodes on W30 and W40, four design rounds. Best two settings, 300 paired episodes on W25/W30/W35/W40 at ACT 4 and
+W30/W40 at ACT 8. Lives economy per episode = score / 25000 - deaths. Full numbers: `results/dec03/missile/TABLE.md`.
+
+| setting (full screen) | W30 ACT 4 d/ep diff | W35 | W40 | W30 ACT 8 | economy diff W30 / W35 / W40 (ACT 4) |
+|---|---|---|---|---|---|
+| `FSM_MISSILE_LANE_R=160 FSM_MISSILE_LANE_EMPTY=1` | +0.05 [-0.06, +0.16] | **+0.17 [+0.05, +0.29]** | +0.04 [-0.09, +0.18] | +0.09 [-0.03, +0.19] | -0.06 / **-0.19 [-0.33, -0.06]** / -0.04 |
+| `VSEARCH_W_MISSILE=1.2` | +0.06 [-0.04, +0.17] | +0.01 [-0.10, +0.14] | -0.05 [-0.18, +0.06] | -0.02 [-0.13, +0.10] | -0.04 / -0.03 / +0.08 (all intervals contain 0) |
+
+Mini screens (W30 / W40 deaths per episode, knob minus base): lane 120 +0.30 / +0.31 (harmful); lane 120 with a gap tick +0.30 / +0.15; lane 120 with gap and
+"no urgent hostile within 70 px" +0.14 / +0.08; lane 60 +0.17 / +0.24; lane 90 with 8 px lanes +0.22 / +0.25; lane on empty shots only (120, 160) +0.09 / +0.04 and +0.08 / -0.07;
+wider fire tier 150 +0.11 / +0.08; stall 3 +0.11 / -0.05, stall wide +0.14 / -0.01, stall swarm of 4 +0.16 / -0.05; missile weight 2.2 +0.16 / +0.05, 1.2 +0.14 / -0.08;
+straight-flight model, 3 steps +0.24 / +0.15 and 5 steps +0.22 / +0.26 (missile deaths +0.3 to +0.6 per episode: the chaser model is the right one).
+
+**Why none works (measured).** Missile deaths per episode do not move (W30 1.03 base against 1.00-1.13 in every lane arm) while other deaths rise: the lane
+override takes shots from grunts and progs, and with it on the bot kills fewer missiles (25-point events per episode 20.6 base, 16.7 lane 120; 19.5 with a gap tick),
+because holding a direction fires every 8 frames and the alternation was already shooting missiles that crossed a lane. The stall knob engages in 13% of ticks
+(14 commitments per episode) but in 70% of the stalled swarm ticks no free heading exists (35-51 "no free heading" events per episode), and the stalls it breaks do not
+become fewer deaths. Every perturbation costs about 0.1 deaths on W30 (all 15 arms; the null run reproduces base exactly), which says the base is on a flat optimum there.
+
+**The tick-scale question (answer: yes, 11-14% slow on the console).** The tracker's velocities are px per decision tick (consecutive samples), the planner step is
+one decision tick (the player moves DXY x k per step, k = measured tick / 66.7 ms = 0.859-0.869 in the Nov 27-28 sessions), but `_clearance_search_impl` also multiplies
+every threat velocity by k. Console traces (`decisions.jsonl.gz`, 3,900 straight missile tracks per session): median real step 8.5 px per tick against a tracked speed of 8.85
+(ratio 0.97-0.98), so the planner moves a missile 0.859 x 8.85 = 7.6 px per step, 89% of the real step. In the lab k = 1, so the lab cannot show it. The fix is
+`VSEARCH_THREAT_TICK_FIX=1` (default off); it is unvalidated because MAME cannot run a 57 ms decision tick.
+
+</details>
+
 ### Rescue and scoring
 
 <details>
