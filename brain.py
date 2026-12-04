@@ -37,6 +37,7 @@ os.environ.setdefault("FSM_RESCUE_SEEK", "1")
 
 from .engine import robotron_fsm as fsm                       # noqa: E402
 from .engine import clearance_planner as cp                    # noqa: E402
+from .engine import missile_knobs as mk                        # noqa: E402  (cruise-missile knobs, 2026-12)
 from .engine.clearance_planner import (clearance_search, DXY,  # noqa: E402
                                        set_margins, set_fireplan, set_fire_alt,
                                        set_fire_exclude, _dir_toward)
@@ -323,6 +324,7 @@ class ChampionBrain:
         if not _USER_PINNED_FALLBACK_REACH:
             FIRE_FALLBACK_REACH = VISION_FIRE_FALLBACK_REACH if use_coaster else 0.0
         self.last_mv = 0
+        self.mk = mk.StallState()         # FSM_MISSILE_STALL position history / commitment
         self.save_tick_scale = 1.0        # harness TickDurations keeps this = duration_scale
         self.save_stats = {}              # lifetime counters for the lab (never read by the decision)
         self._save_reset()
@@ -355,6 +357,7 @@ class ChampionBrain:
         if self.coaster is not None:
             self.coaster.reset()
         self.last_mv = 0
+        self.mk.reset()
         self._save_reset()
         cp.reset_wall_state()                 # FSM_WALL_LEAVE dwell / leaving mode
 
@@ -525,7 +528,22 @@ class ChampionBrain:
                 fr = self._aim_fallback(px, py, others, protected)
             fr = fr if fr >= 1 else mv
         mv, fr = clearance_search(sprites, mv, fr)
+        if save != 2 and mk.active():
+            mv, fr = self._missile_knobs(sprites, px, py, mv, fr)
         return (mv, 0) if save == 2 else (mv, fr)
+
+    # ── cruise-missile knobs (FSM_MISSILE_STALL, FSM_MISSILE_LANE_R; engine/missile_knobs.py) ──────────
+    def _missile_knobs(self, sprites, px, py, mv, fr):
+        """After the planner: anti-stall commitment on the move, missile-lane priority on the fire."""
+        if mk.STALL_TICKS > 0:
+            mv = self.mk.adjust(sprites, px, py, mv, cp.LAST_CLR, cp.CLEAR_DANGER, cp.DXY,
+                                (cp.PX_MIN, cp.PX_MAX, cp.PY_MIN, cp.PY_MAX))
+        if mk.LANE_R > 0:
+            new = mk.lane_fire(sprites, px, py, fr)
+            if new != fr:
+                fr = cp.LAST_FIRE = new       # the alternation continues from the lane we just fired
+        return mv, fr
+    # ── end cruise-missile knobs ──
 
     def blind_tick(self, entities):
         """Feed a tick where the PLAYER box was missed but enemies were seen.
@@ -544,6 +562,8 @@ class ChampionBrain:
         """player_xy = (px, py) planner; entities = [(px, py, name)] planner.
         Returns (move, fire) directions 1..8."""
         cur = list(entities)
+        if mk.STALL_TICKS > 0:
+            self.mk.push(player_xy)
         # Projectile classes go through the track-and-coast layer (it owns
         # their identity AND velocity); everything else keeps the
         # consecutive-frame VelocityTracker.

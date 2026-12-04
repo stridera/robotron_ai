@@ -74,6 +74,17 @@ _FIRE_ALT_SKIP = frozenset(("Player", "Mikey", "Mommy", "Daddy", "Hulk"))
 # Both measured FLAT at 1.15-2.4x on vision — kept as env knobs, not defaults.
 SPARK_W = float(os.environ.get("VSEARCH_W_SPARK", "1.8"))
 ENF_W = float(os.environ.get("VSEARCH_W_ENF", "1.3"))
+# ── cruise-missile model knobs (2026-12; default off = bit-identical) ─────────────────────────
+# VSEARCH_W_MISSILE: danger weight of a cruise missile (grunt = 1; the model has used 1.6). Larger = the
+#   planner keeps farther from missiles.
+# VSEARCH_THREAT_TICK_FIX=1: do not multiply tracked threat velocities by TICK_SCALE. The tracker's
+#   velocities are px per DECISION tick (consecutive samples), and a planner step is one decision tick (the
+#   player moves DXY*k per step), so on a console whose tick adapts to k ~ 0.86 the threats were simulated
+#   14% slow (measured 11% short on console traces). In the lab k = 1 and this changes nothing.
+MISSILE_W = float(os.environ.get("VSEARCH_W_MISSILE", "1.6"))
+THREAT_TICK_FIX = os.environ.get("VSEARCH_THREAT_TICK_FIX", "0") == "1"
+LAST_CLR = None          # per-heading clearance (index d-1) of the last planner search with threats, else None
+# ── end cruise-missile model knobs ──
 
 # CLEAR_EXTENTS k (2026-11, opt-in A/B, 0 = off = byte-identical): the clearance is
 # measured between sprite CENTRES, but a hulk (14x16 ROM px) or an electrode is
@@ -370,7 +381,7 @@ def _classify_threat(name, vx, vy):
         return 1.8, False, spd, True
     if name == "CruiseMissile":
         # homes on the player, re-aims every <=8 ticks (asm:3082-3118)
-        return 1.6, True, _spd(spd, 6.0, 14.0), False
+        return MISSILE_W, True, _spd(spd, 6.0, 14.0), False
     if name == "EnforcerBullet":
         # spark: ballistic + fixed curvature, never re-homes (asm:2082-2087)
         return SPARK_W, False, spd, False
@@ -444,6 +455,8 @@ def _clearance_search_impl(sprites, fsm_mv, first_fire):
     """Guarded multi-step clearance override over pre-extracted sprites
     [(x, y, name, vx, vy), ...]. Keeps the FSM move unless its heading is in
     danger and a clearly-safer heading exists (minimal deviation)."""
+    global LAST_CLR
+    LAST_CLR = None
     player = next((s for s in sprites if s[2] == "Player"), None)
     if player is None:
         return fsm_mv, first_fire
@@ -459,7 +472,8 @@ def _clearance_search_impl(sprites, fsm_mv, first_fire):
         # player already moves DXY*k per step — threats must move v*k per
         # step too, or at a 30 Hz decision rate (k=0.5) every projectile
         # flies twice as fast in the simulation as on screen (2026-09-03).
-        svx, svy = s[3] * TICK_SCALE, s[4] * TICK_SCALE
+        _k = 1.0 if THREAT_TICK_FIX else TICK_SCALE
+        svx, svy = s[3] * _k, s[4] * _k
         wt, isch, speed, refl = _classify_threat(s[2], svx, svy)
         if wt <= 0.0:
             continue
@@ -491,6 +505,7 @@ def _clearance_search_impl(sprites, fsm_mv, first_fire):
         inward = inward_heading(px, py)
         if clr[inward - 1] >= CLEAR_DANGER:
             fsm_mv = inward
+    LAST_CLR = clr
     v_fsm = clr[fsm_mv - 1]
     if v_fsm >= CLEAR_DANGER:                      # FSM heading is safe enough — trust it
         return fsm_mv, first_fire

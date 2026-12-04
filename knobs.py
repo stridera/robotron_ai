@@ -113,6 +113,23 @@ REGISTRY = OrderedDict([
                            "before long-range rescue. Try 90, 140")),
     ("FSM_SPHEROID_FIRE_R", ("0", "px, 0 = off. Fire at Sphereoids out to this distance instead of the "
                                   "chase-enemy radius (~130 px); Quarks unchanged. Try 300, 450")),
+    # ── cruise missiles (engine/missile_knobs.py, FSM, planner; 2026-12) ──
+    ("FSM_MISSILE_LANE_R", ("0", "px, 0 = off. Missile-lane fire priority: a cruise missile within this distance that lies "
+                                 "within FSM_MISSILE_LANE_W px of one of the 8 fire lanes gets that lane fired now, ahead of "
+                                 "other targets and exempt from fire alternation. Try 120")),
+    ("FSM_MISSILE_LANE_W", ("10", "px: how far off a fire lane a missile may sit and still count as on it "
+                                 "(FSM_MISSILE_LANE_R must be on)")),
+    ("FSM_MISSILE_FIRE_R", ("0", "px, 0 = off. Wider fire tier for cruise missiles (the normal projectile tier is "
+                                 "~104 px): a missile this close is shot at when nothing nearer was. Try 150")),
+    ("FSM_MISSILE_STALL", ("0", "ticks, 0 = off. Anti-stall under a missile swarm: with >= 3 missiles visible, the "
+                                 "nearest within 150 px, < 30 px travelled in the last 8 ticks and a free heading "
+                                 "available, commit to that heading (diagonals preferred) for this many ticks. Try 3")),
+    ("FSM_MISSILE_STALL_N", ("3", "missiles that must be visible for FSM_MISSILE_STALL")),
+    ("FSM_MISSILE_STALL_R", ("150", "px: the nearest missile must be this close for FSM_MISSILE_STALL")),
+    ("VSEARCH_W_MISSILE", ("1.6", "danger weight of a cruise missile in the planner (grunt = 1)")),
+    ("VSEARCH_THREAT_TICK_FIX", ("0", "1 = simulate threats at their tracked per-decision-tick velocity instead of "
+                                      "velocity x the adaptive tick scale (the console's scale ~0.86 made missiles "
+                                      "~14% slow in the planner). No effect when the tick scale is 1, as in the lab")),
 ])
 
 # Knobs the brain overrides on the vision path unless the operator pins them.
