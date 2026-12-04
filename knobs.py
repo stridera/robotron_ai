@@ -102,6 +102,22 @@ REGISTRY = OrderedDict([
                               "it locks out; was wall time before 2026-11-26")),
     ("FSM_SAVE_EXTRA", ("3", "FSM_SAVE_GRUNT's protect stage starts when killables <= N + this. 99 = spare the N "
                              "farthest grunts for the whole wave (only hold time then counts toward FSM_SAVE_MAX_S)")),
+    ("FSM_SPARE_GRUNT", ("0", "1 = save-a-grunt v2 (engine/spare_grunt.py; takes precedence over FSM_SAVE_GRUNT). Spare the "
+                              "farthest grunt once <= FSM_SPARE_START killables remain and a civilian is known, kill "
+                              "everything else (never along a lane through it), then walk the civilians with fire "
+                              "released and kill the grunt. State survives detection dropouts. Ends on: no civilian, "
+                              "grunt within FSM_SPARE_DANGER_R, grunt speed > FSM_SPARE_SPEED, caps. Try 1")),
+    ("FSM_SPARE_START", ("6", "FSM_SPARE_GRUNT: begin sparing when killables (grunts included) <= N; 99 = all wave")),
+    ("FSM_SPARE_MAX_S", ("12", "FSM_SPARE_GRUNT: hold seconds per wave (game ticks x 57.1 ms) before the grunt is shot")),
+    ("FSM_SPARE_PROT_S", ("40", "FSM_SPARE_GRUNT: protect-stage seconds per wave before the grunt is shot")),
+    ("FSM_SPARE_DANGER_R", ("45", "FSM_SPARE_GRUNT: px, shoot the spared grunt when it is this close")),
+    ("FSM_SPARE_SPEED", ("10", "FSM_SPARE_GRUNT: px/tick, shoot the spared grunt when its smoothed speed exceeds "
+                              "this (it has sped up); 0 = never")),
+    ("FSM_SPARE_AVOID_R", ("0", "FSM_SPARE_GRUNT: px, 0 = off. In the protect stage, with the spared grunt this close, "
+                                "take the move the FSM would pick if it could SEE the grunt (flee it, as for any grunt) "
+                                "unless that move closes on the grunt; fire is still decided with the grunt hidden. Try 130")),
+    ("FSM_SAVE_DIAG", ("0", "1 = lab only: extra FSM_SAVE_GRUNT diagnostic counters (dg_*) in brain.save_stats; "
+                            "never changes a decision")),
     ("FSM_FIRE_FALLBACK_AIM", ("0", "0/1/2, 0 = off. Replaces only the LAST fire fallback (firing along the move "
                                     "direction when nothing is lined up): 1 = fire toward the nearest enemy/"
                                     "projectile at any range, 2 = toward the best-aligned one within 400 px "
