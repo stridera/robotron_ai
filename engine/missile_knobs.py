@@ -22,6 +22,9 @@ FSM_MISSILE_STALL (ticks, 0 = off): anti-stall under a missile swarm. When >= FS
     overriding every tick throws away the alternation's doubled shot rate.
     FSM_MISSILE_LANE_URGENT (px, default 0 = off): do not override while a non-missile killable hostile
     (grunt, brain, prog, enforcer, tank, sphereoid, quark, spark, shell) is this close to the player.
+    FSM_MISSILE_LANE_EMPTY (1 = on, default 0): override only a shot that would meet nothing: the fire lane the
+    normal logic chose has no non-family entity on it (within LANE_W px, ahead of the player). Missile priority
+    then costs no shot that was going to hit something (lab: 45% of shots meet nothing, console 55%).
 
 The brain calls `StallState.push` (every decision tick) and `adjust` (after the planner) when a knob is on.
 """
@@ -33,6 +36,7 @@ LANE_R = float(os.environ.get("FSM_MISSILE_LANE_R", "0"))
 LANE_W = float(os.environ.get("FSM_MISSILE_LANE_W", "10"))
 LANE_GAP = int(os.environ.get("FSM_MISSILE_LANE_GAP", "0"))
 LANE_URGENT = float(os.environ.get("FSM_MISSILE_LANE_URGENT", "0"))
+LANE_EMPTY = os.environ.get("FSM_MISSILE_LANE_EMPTY", "0") == "1"
 STALL_TICKS = int(os.environ.get("FSM_MISSILE_STALL", "0"))
 STALL_N = int(os.environ.get("FSM_MISSILE_STALL_N", "3"))
 STALL_R = float(os.environ.get("FSM_MISSILE_STALL_R", "150"))
@@ -67,12 +71,32 @@ def lane_code(dx, dy, w):
 _URGENT = frozenset(("Grunt", "Brain", "Prog", "Enforcer", "Tank", "Sphereoid", "Quark", "EnforcerBullet", "TankShell"))
 
 
-def lane_fire(sprites, px, py, fr, r=None, w=None, urgent=None):
+_FAMILY = frozenset(("Mikey", "Mommy", "Daddy"))
+
+
+def lane_is_empty(sprites, px, py, code, w):
+    """True when no non-family entity lies within w px of the fire lane `code` ahead of the player (code 0 = no fire)."""
+    if code not in _UV:
+        return True
+    ux, uy = _UV[code]
+    for s in sprites:
+        if s[2] in _FAMILY or s[2] == "Player":
+            continue
+        dx, dy = s[0] - px, s[1] - py
+        if dx * ux + dy * uy > 0.0 and abs(dx * uy - dy * ux) <= w:
+            return False
+    return True
+
+
+def lane_fire(sprites, px, py, fr, r=None, w=None, urgent=None, empty=None):
     """Missile-lane fire priority: the fire code for the nearest cruise missile within r that lies on a lane,
     else fr unchanged. sprites = [(x, y, name, vx, vy)] as the planner gets them."""
     r = LANE_R if r is None else r
     w = LANE_W if w is None else w
     urgent = LANE_URGENT if urgent is None else urgent
+    empty = LANE_EMPTY if empty is None else empty
+    if empty and not lane_is_empty(sprites, px, py, fr, w):
+        return fr
     if urgent > 0 and any(s[2] in _URGENT and math.hypot(s[0] - px, s[1] - py) <= urgent for s in sprites):
         return fr
     best = None
