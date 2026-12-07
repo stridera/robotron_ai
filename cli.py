@@ -26,6 +26,7 @@ import json
 import os
 import sys
 
+from . import BUILD_ID
 from . import brain as brain_mod
 from . import control
 from . import harness
@@ -366,6 +367,7 @@ def startup_block(cfg, environ=None):
     eff = knobs_mod.effective_values(env, vision)
     L.append("[cli] knobs pinned: " + (" ".join(f"{k}={eff.get(k, env.get(k))}" for k in sorted(pin))
                                        if pin else "none"))
+    L.append(f"[cli] build: {BUILD_ID}")
     diff = [f"{k}={v}" for k, v in eff.items()
             if v != knobs_mod.REGISTRY.get(k, (None,))[0] and k not in pin]
     if diff:
