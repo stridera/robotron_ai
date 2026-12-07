@@ -34,7 +34,7 @@ def ring(n, r, cx=300.0, cy=250.0, skip=None, name="Grunt"):
 
 def _off():
     go.configure(BREAKOUT=0, BREAKOUT_N=6, BREAKOUT_OCT=5, BREAKOUT_MAX=90, BREAKOUT_FIRE=1, BREAKOUT_AFTER=0,
-                 BREAKOUT_REPICKS=3, SWARM_EVADE=0, SWARM_EVADE_R=110.0, SWARM_EVADE_STICK=0.4, SWARM_EVADE_FIRE=0, SWARM_EVADE_MODE=0, SWARM_EVADE_H=6, SWARM_EVADE_WAVE_NG=0, SWARM_EVADE_RELEASE=0, BREAKOUT_DEV=1)
+                 BREAKOUT_REPICKS=3, BREAKOUT_WALL=0, ORBIT=0, ORBIT_R=150.0, ORBIT_K=10, ORBIT_WALL=60.0, ORBIT_GAP=100.0, ORBIT_GAP_KEEP=60.0, ORBIT_WAVE_NG=50, SWARM_EVADE=0, SWARM_EVADE_R=110.0, SWARM_EVADE_STICK=0.4, SWARM_EVADE_FIRE=0, SWARM_EVADE_MODE=0, SWARM_EVADE_H=6, SWARM_EVADE_WAVE_NG=0, SWARM_EVADE_RELEASE=0, BREAKOUT_DEV=1)
     cp.set_anti_dither(0, 12.0, 0)
 
 
@@ -374,6 +374,211 @@ class WaveGateTest(unittest.TestCase):
         b_off.reset()
         b = [b_off._champion_action(list(sprites)) for _ in range(3)]
         self.assertEqual(a, b)
+
+
+class OrbitTest(unittest.TestCase):
+    """FSM_ORBIT (orbit phase) and FSM_BREAKOUT_WALL / FSM_BREAKOUT_FIRE=2 (wall escape) of the Dec 7 round."""
+
+    def setUp(self):
+        tb._all_off()
+        _off()
+        go.configure(ORBIT=1)
+        self.bo = go.Breakout()
+
+    def tearDown(self):
+        _off()
+        tb._all_off()
+        cp.set_fireplan(False)
+        cp.set_fire_alt(False)
+
+    def herd(self, n=60, cx=150.0, cy=250.0):
+        return ring(n, 30.0, cx, cy)
+
+    def test_max_gap_and_heading(self):
+        self.assertLess(go.max_gap(300, 250, [(g[0], g[1]) for g in ring(40, 100)]), 20.0)
+        self.assertGreater(go.max_gap(300, 250, [(g[0], g[1]) for g in self.herd()]), 300.0)
+        self.assertEqual(go.max_gap(300, 250, []), 360.0)
+        self.assertEqual([go.vec_heading(*v) for v in ((1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1))],
+                         [3, 4, 5, 6, 7, 8, 1, 2])
+
+    def test_desired_is_tangent_with_a_radial_pull_to_the_standoff(self):
+        g = [(g_[0], g_[1]) for g_ in self.herd()]
+        dx, dy = go.orbit_desired(300.0, 250.0, g, +1)           # centroid 150 px West: on the standoff radius
+        self.assertAlmostEqual(dx, 0.0, places=1)
+        self.assertGreater(dy, 0.9)                              # East of the herd, direction +1: South (y down)
+        dx, dy = go.orbit_desired(300.0, 250.0, g, -1)
+        self.assertLess(dy, -0.9)
+        dx, dy = go.orbit_desired(220.0, 250.0, g, +1)           # 70 px from the centroid: pushed outward (East)
+        self.assertGreater(dx, 0.3)
+        dx, dy = go.orbit_desired(450.0, 250.0, g, +1)           # 300 px: pulled in (West)
+        self.assertLess(dx, -0.3)
+
+    def test_walls_push_inward(self):
+        g = [(g_[0], g_[1]) for g_ in self.herd(cx=300.0, cy=150.0)]
+        dx0, dy0 = go.orbit_desired(450.0, 150.0, g, +1, wall_m=0.0)
+        dx1, dy1 = go.orbit_desired(640.0, 150.0, g, +1)         # 15 px from the East wall
+        self.assertLess(dx1, dx0 - 0.5)
+
+    def test_does_not_start_inside_the_ring_and_starts_outside(self):
+        mv, fr = self.bo.pre(300.0, 250.0, ring(70, 100), 7, 4)
+        self.assertEqual((mv, fr, self.bo.mode), (7, 4, 0))
+        self.assertEqual(self.bo.stats.get("bo_orbit_pre_ticks"), 1)
+        mv, fr = self.bo.pre(300.0, 250.0, self.herd(70), 7, 4)
+        self.assertEqual(self.bo.mode, 3)
+        self.assertEqual(mv, 5)                                   # tangent South
+        self.assertEqual(fr, 4)                                   # fire is the FSM's
+        self.assertEqual(self.bo.stats["bo_orbit_starts"], 1)
+        self.assertEqual(self.bo.stats["bo_orbit_ticks"], 1)
+
+    def test_standard_wave_never_orbits(self):
+        for _ in range(5):
+            self.bo.pre(300.0, 250.0, self.herd(35), 7, 4)
+            self.assertEqual(self.bo.mode, 0)
+        self.assertNotIn("bo_orbit_starts", self.bo.stats)
+
+    def test_holds_the_direction_and_flips_only_when_blocked(self):
+        h = self.herd(60, cx=200.0, cy=300.0)
+        for _ in range(5):
+            self.bo.pre(350.0, 300.0, h, 7, 4)
+        self.assertEqual(self.bo.orb_dir, 1)
+        self.assertNotIn("bo_orbit_flips", self.bo.stats)
+        bo = go.Breakout()
+        hw = self.herd(60, cx=200.0, cy=455.0)                    # player 27 px from the South wall, tangent runs into it
+        mv, _ = bo.pre(350.0, 455.0, hw, 7, 4)
+        self.assertEqual(bo.stats["bo_orbit_flips"], 1)
+        self.assertEqual(bo.orb_dir, -1)
+        self.assertEqual(mv, 1)                                   # North, away from the wall
+        bo.pre(350.0, 455.0, hw, 7, 4)
+        self.assertEqual(bo.stats["bo_orbit_flips"], 1)           # no second flip within ORBIT_FLIP_MIN ticks
+
+    def test_hulk_in_the_lane_blocks(self):
+        self.assertTrue(go.orbit_blocked(300.0, 250.0, 5, [(300.0, 310.0)]))
+        self.assertFalse(go.orbit_blocked(300.0, 250.0, 5, [(300.0, 410.0)]))
+        self.assertFalse(go.orbit_blocked(300.0, 250.0, 5, [(380.0, 300.0)]))
+        self.assertTrue(go.orbit_blocked(300.0, 470.0, 5, []))
+
+    def test_yields_to_the_escape_when_enclosed_again(self):
+        self.bo.pre(300.0, 250.0, self.herd(70), 7, 4)
+        self.assertEqual(self.bo.mode, 3)
+        mv, fr = self.bo.pre(300.0, 250.0, ring(70, 100), 7, 4)
+        self.assertEqual((mv, self.bo.mode), (7, 0))
+        self.assertEqual(self.bo.stats["bo_orbit_enclosed_ticks"], 1)
+        self.assertTrue(self.bo.orb)
+        self.bo.pre(300.0, 250.0, self.herd(70), 7, 4)
+        self.assertEqual(self.bo.mode, 3)
+        self.assertEqual(self.bo.stats["bo_orbit_starts"], 1)
+
+    def test_hands_back_at_k_grunts_for_the_rest_of_the_wave(self):
+        self.bo.pre(300.0, 250.0, self.herd(70), 7, 4)
+        for _ in range(go.ORBIT_HANDBACK_TICKS):
+            self.bo.pre(300.0, 250.0, self.herd(10), 7, 4)
+            self.assertEqual(self.bo.mode, 0)
+        self.assertEqual(self.bo.stats["bo_orbit_handbacks"], 1)
+        self.assertTrue(self.bo.orb_done)
+        self.bo.pre(300.0, 250.0, self.herd(30), 7, 4)
+        self.assertEqual(self.bo.mode, 0)                         # no restart this wave
+        self.bo.reset(new_wave=False)                             # a death in the wave: still handed back
+        self.assertTrue(self.bo.orb_done)
+        self.bo.reset(new_wave=True)
+        self.bo.pre(300.0, 250.0, self.herd(70), 7, 4)
+        self.assertEqual(self.bo.mode, 3)
+
+    def test_a_short_dip_in_the_count_does_not_hand_back(self):
+        self.bo.pre(300.0, 250.0, self.herd(70), 7, 4)
+        for _ in range(3):
+            self.bo.pre(300.0, 250.0, [], 7, 4)                   # death animation: empty list
+        self.assertFalse(self.bo.orb_done)
+        self.bo.pre(300.0, 250.0, self.herd(60), 7, 4)
+        self.assertEqual(self.bo.mode, 3)
+
+    def test_post_counts_planner_overrides_and_keeps_the_move(self):
+        mv, _ = self.bo.pre(300.0, 250.0, self.herd(70), 7, 4)
+        self.assertEqual(self.bo.post(mv), mv)
+        self.assertNotIn("bo_orbit_planner_override", self.bo.stats)
+        self.assertEqual(self.bo.post(1), 1)
+        self.assertEqual(self.bo.stats["bo_orbit_planner_override"], 1)
+
+    def test_death_classes(self):
+        self.bo.pre(300.0, 250.0, ring(70, 100), 7, 4)
+        self.bo.death()
+        self.bo.pre(300.0, 250.0, self.herd(70), 7, 4)
+        self.bo.death()
+        self.bo.reset(new_wave=False)
+        self.assertEqual(self.bo.stats["bo_death_before_orbit"], 1)
+        self.assertEqual(self.bo.stats["bo_death_orbit"], 1)
+        self.bo.orb_done = True
+        self.bo.death()
+        self.assertEqual(self.bo.stats["bo_death_after_handback"], 1)
+
+    def test_brain_wiring_and_off_identity_on_a_standard_wave(self):
+        sprites = [P] + crowd(35)
+        b_on = brain_mod.ChampionBrain(lag_ticks=0.0, player_lead_ticks=0.0)
+        b_on.reset()
+        a = [b_on._champion_action(list(sprites)) for _ in range(3)]
+        go.configure(ORBIT=0)
+        b_off = brain_mod.ChampionBrain(lag_ticks=0.0, player_lead_ticks=0.0)
+        b_off.reset()
+        b = [b_off._champion_action(list(sprites)) for _ in range(3)]
+        self.assertEqual(a, b)
+
+    def test_brain_orbits_a_swarm_wave_and_note_death_counts(self):
+        sprites = [P] + [(g[0], g[1], "Grunt", 0.0, 0.0) for g in self.herd(70)]
+        b = brain_mod.ChampionBrain(lag_ticks=0.0, player_lead_ticks=0.0)
+        b.reset()
+        b._champion_action(list(sprites))
+        self.assertEqual(b.breakout.mode, 3)
+        self.assertEqual(b.save_stats["bo_orbit_starts"], 1)
+        b.note_death()
+        self.assertEqual(b.save_stats["bo_death_orbit"], 1)
+
+    # ── wall escape (arm C) ──
+    def test_wall_cost_has_no_runway_penalty(self):
+        c_pen = go.corridor_cost(30, 250, 7, [], [])
+        c_wall = go.corridor_cost(30, 250, 7, [], [], wall=True)
+        self.assertGreater(c_pen, 2.0)
+        self.assertLess(c_wall, 0.2)
+        self.assertLess(go.corridor_cost(300, 250, 5, [], [], wall=True), go.corridor_cost(300, 250, 3, [], [], wall=True))
+
+    def test_wall_escape_gated_unconditional_fire_and_ends_at_the_wall(self):
+        go.configure(BREAKOUT=1, BREAKOUT_WALL=1, BREAKOUT_FIRE=2, ORBIT=0)
+        bo = go.Breakout()
+        gap_ring = ring(70, 100, skip=0.0)                       # gap to the East
+        mv, fr = bo.pre(300.0, 250.0, ring(35, 100, skip=0.0), 7, 2)
+        self.assertEqual(bo.mode, 0)                              # a standard wave: gate closed
+        mv, fr = bo.pre(300.0, 250.0, gap_ring, 7, 2)
+        self.assertEqual(bo.mode, 1)
+        self.assertEqual(mv, 3)
+        self.assertEqual(fr, 3)                                   # fires along the heading although no grunt is in the lane
+        go.configure(BREAKOUT_FIRE=1)
+        bo1 = go.Breakout()
+        bo1.pre(300.0, 250.0, gap_ring, 7, 2)
+        mv, fr = bo1.pre(300.0, 250.0, gap_ring, 7, 2)
+        self.assertEqual(fr, 2)                                   # FIRE=1 leaves the FSM's aim
+        go.configure(BREAKOUT_FIRE=2)
+        mv, fr = bo.pre(630.0, 250.0, gap_ring, 7, 2)             # 25 px from the East wall: the escape has arrived
+        self.assertFalse(bo.active)
+        self.assertEqual(bo.stats.get("bo_end_wall"), 1)
+
+    def test_keep_fire_survives_the_planner(self):
+        cp.set_fireplan(True)
+        cp.set_fire_alt(True, 400.0)
+        sprites = [P, (340.0, 250.0, "Grunt", 0.0, 0.0), (300.0, 200.0, "Grunt", 0.0, 0.0), (350.0, 300.0, "Grunt", 0.0, 0.0)]
+        cp.FIRE_CHANGES.update(fireplan=0, alt=0)
+        mv, fr = cp.clearance_search(sprites, 3, 1, keep_fire=True)
+        self.assertEqual(fr, 1)
+        mv2, fr2 = cp.clearance_search(sprites, 3, 1)
+        self.assertEqual(mv, mv2)                                 # the move is the planner's either way
+
+    def test_registered(self):
+        text = knobs.describe({}, vision=True)
+        for k in ("FSM_ORBIT", "FSM_ORBIT_R", "FSM_ORBIT_K", "FSM_ORBIT_WALL", "FSM_ORBIT_GAP", "FSM_ORBIT_GAP_KEEP",
+                  "FSM_ORBIT_WAVE_NG", "FSM_BREAKOUT_WALL"):
+            self.assertIn(k, text)
+            self.assertIn(k, knobs.REGISTRY)
+        _off()
+        self.assertEqual((go.ORBIT, go.BREAKOUT_WALL), (0, 0))
+        for k in ("FSM_ORBIT", "FSM_ORBIT_K", "FSM_BREAKOUT_WALL"):
+            self.assertEqual(knobs.REGISTRY[k][0] in ("0", "10"), True)
 
 
 class AntiDitherTest(unittest.TestCase):

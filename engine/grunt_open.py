@@ -33,6 +33,23 @@ planner next to the heading choice it filters):
                        FSM_SWARM_EVADE_RELEASE = K > 0 stops evade once K or fewer grunts remain, returning the
                        end of the wave to normal rescue and hunting.
 
+  FSM_BREAKOUT_WALL=1  wall escape (arm C of the Dec 7 round): the breakout cost without the short-runway penalty (a small
+                       charge for a far wall instead, so the nearest EMPTY wall wins), the breakout ends on reaching the
+                       wall (runway < RUNWAY_MIN) and, like the orbit, starts only on a latched swarm wave (FSM_ORBIT_WAVE_NG).
+                       FSM_BREAKOUT_FIRE=2 fires along the heading every tick of the escape, not only when a grunt stands in
+                       the lane; the brain then also keeps that aim through the planner's FIREPLAN/FIRE_ALT fire changes.
+  FSM_ORBIT (0/1)      orbit phase (the operator's "circle the herd at a standoff"). On a latched swarm wave (most grunts seen at once
+                       >= FSM_ORBIT_WAVE_NG, default 50) once the player is outside the ring (the largest angular gap
+                       between the grunts within 250 px is >= FSM_ORBIT_GAP degrees, default 100; it yields to the evade or
+                       breakout below FSM_ORBIT_GAP_KEEP = 60 degrees) and more than FSM_ORBIT_K grunts remain, move around
+                       the grunt centroid: desired = tangent + radial pull to the standoff radius FSM_ORBIT_R (default 150
+                       px) + push off the walls closer than FSM_ORBIT_WALL (default 60 px). The rotation direction is held
+                       and flips only when the chosen heading is blocked by a wall (runway < 40 px) or a hulk in the lane.
+                       The planner still runs after it and overrides an unsafe move (counted). Fire is left to the stock FSM.
+                       Hand-back: at <= FSM_ORBIT_K grunts (default 10) the orbit ends for the rest of the wave and the stock
+                       FSM takes over (rescue, hunting). (The alternative "no spheroid/enforcer alive and <= 20 grunts" was
+                       not built: it needs the entity list at every tick and the grunt count alone is the cleaner rule.)
+
 Planner space: pixels, y down; headings 1=N 2=NE 3=E 4=SE 5=S 6=SW 7=W 8=NW (clearance_planner.DXY).
 """
 from __future__ import annotations
@@ -64,6 +81,14 @@ SWARM_EVADE_MODE = int(os.environ.get("FSM_SWARM_EVADE_MODE", "0"))
 SWARM_EVADE_H = int(os.environ.get("FSM_SWARM_EVADE_H", "6"))
 SWARM_EVADE_WAVE_NG = int(os.environ.get("FSM_SWARM_EVADE_WAVE_NG", "0"))
 SWARM_EVADE_RELEASE = int(os.environ.get("FSM_SWARM_EVADE_RELEASE", "0"))
+BREAKOUT_WALL = int(os.environ.get("FSM_BREAKOUT_WALL", "0"))
+ORBIT = int(os.environ.get("FSM_ORBIT", "0"))
+ORBIT_R = float(os.environ.get("FSM_ORBIT_R", "150"))
+ORBIT_K = int(os.environ.get("FSM_ORBIT_K", "10"))
+ORBIT_WALL = float(os.environ.get("FSM_ORBIT_WALL", "60"))
+ORBIT_GAP = float(os.environ.get("FSM_ORBIT_GAP", "100"))
+ORBIT_GAP_KEEP = float(os.environ.get("FSM_ORBIT_GAP_KEEP", "60"))
+ORBIT_WAVE_NG = int(os.environ.get("FSM_ORBIT_WAVE_NG", "50"))
 SIM_CONTACT_R = 24.0         # px: grunt-to-player distance that counts as a contact in the simulated risk
 SIM_MAX = 40                 # nearest threats simulated
 
@@ -74,6 +99,14 @@ REPICK_MIN_TICKS = 6
 COOLDOWN_TICKS = 30          # after an ended breakout, no new one for this long (ticks)
 RUNWAY_MIN = 45.0            # px to the wall along the heading below which the corridor is re-picked
 OUT_FRAC, OUT_R = 0.75, 200.0
+ORBIT_SCAN_R = 250.0         # px: grunts within this count for the ring-gap test
+ORBIT_BLOCK_RW = 40.0        # px of runway below which the tangential heading counts as blocked by a wall
+ORBIT_HULK_LEN, ORBIT_HULK_HALF = 90.0, 40.0   # a hulk this close ahead (px along, px across) blocks the heading
+ORBIT_HANDBACK_TICKS = 8     # consecutive ticks at <= ORBIT_K grunts before the hand-back (death animations list few grunts)
+ORBIT_FLIP_MIN = 12          # ticks between two direction flips
+ORBIT_RADIAL_GAIN = 1.0
+ORBIT_WALL_GAIN = 1.5
+WALL_NEAR_COST = 0.5         # BREAKOUT_WALL: corridor charge for the farthest wall (nearer walls win ties)
 
 
 def _angdist(a, b):
@@ -96,7 +129,7 @@ def runway(px, py, h):
     return max(0.0, t)
 
 
-def corridor_cost(px, py, h, grunts, hulks):
+def corridor_cost(px, py, h, grunts, hulks, wall=False):
     """How blocked the lane along heading h is: grunts in the lane (nearer and more central count more, the lane
     widens with distance because grunts converge), a small charge for every grunt in the front half-plane, hulks as
     walls, and a charge for a short runway to the border. Lower = more open."""
@@ -119,13 +152,69 @@ def corridor_cost(px, py, h, grunts, hulks):
         if 0.0 < al < 220.0 and abs(rx * uy - ry * ux) < 45.0:
             cost += 4.0
     rw = runway(px, py, h)
-    if rw < 120.0:
+    if wall:        # FSM_BREAKOUT_WALL: no short-runway penalty; prefer the nearer of two equally empty walls
+        cost += WALL_NEAR_COST * min(rw, 400.0) / 400.0
+    elif rw < 120.0:
         cost += (120.0 - rw) / 120.0 * 3.0
     return cost
 
 
-def corridor_costs(px, py, grunts, hulks):
-    return {h: corridor_cost(px, py, h, grunts, hulks) for h in range(1, 9)}
+def corridor_costs(px, py, grunts, hulks, wall=False):
+    return {h: corridor_cost(px, py, h, grunts, hulks, wall) for h in range(1, 9)}
+
+
+def max_gap(px, py, grunts, r=ORBIT_SCAN_R):
+    """Largest angular gap in degrees between the bearings of the grunts within r px (360 with none or one)."""
+    a = sorted(math.degrees(math.atan2(gy - py, gx - px)) for gx, gy in grunts
+               if (gx - px) ** 2 + (gy - py) ** 2 <= r * r)
+    if len(a) < 2:
+        return 360.0
+    gaps = [a[i + 1] - a[i] for i in range(len(a) - 1)] + [a[0] + 360.0 - a[-1]]
+    return max(gaps)
+
+
+def vec_heading(dx, dy):
+    """Compass heading (1..8) nearest to the vector (dx, dy), y down."""
+    k = int(round(math.degrees(math.atan2(dy, dx)) / 45.0))
+    return (k + 2) % 8 + 1
+
+
+def orbit_desired(px, py, grunts, direction, R=None, wall_m=None):
+    """Desired move vector of the orbit: tangent around the grunt centroid (direction +1/-1) plus a radial pull to
+    the standoff radius plus a push off the walls closer than wall_m. -> (dx, dy)."""
+    R = ORBIT_R if R is None else R
+    wm = ORBIT_WALL if wall_m is None else wall_m
+    cx = sum(g[0] for g in grunts) / len(grunts)
+    cy = sum(g[1] for g in grunts) / len(grunts)
+    rx, ry = px - cx, py - cy
+    d = math.hypot(rx, ry)
+    if d < 1.0:
+        rx, ry, d = 1.0, 0.0, 1.0
+    ux, uy = rx / d, ry / d
+    k = max(-1.0, min(1.0, (R - d) / R)) * ORBIT_RADIAL_GAIN
+    dx = -uy * direction + ux * k
+    dy = ux * direction + uy * k
+    if wm > 0.0:
+        for dist, nx, ny in ((px - PX_MIN, 1.0, 0.0), (PX_MAX - px, -1.0, 0.0),
+                             (py - PY_MIN, 0.0, 1.0), (PY_MAX - py, 0.0, -1.0)):
+            if dist < wm:
+                w = (wm - max(dist, 0.0)) / wm * ORBIT_WALL_GAIN
+                dx += nx * w
+                dy += ny * w
+    return dx, dy
+
+
+def orbit_blocked(px, py, h, hulks):
+    """The orbit heading runs into a wall (runway < ORBIT_BLOCK_RW) or toward a hulk in the lane."""
+    if runway(px, py, h) < ORBIT_BLOCK_RW:
+        return True
+    ux, uy = _UNIT[h]
+    for hx, hy in hulks:
+        rx, ry = hx - px, hy - py
+        al = rx * ux + ry * uy
+        if 0.0 < al < ORBIT_HULK_LEN and abs(rx * uy - ry * ux) < ORBIT_HULK_HALF:
+            return True
+    return False
 
 
 def best_heading(costs, prev=0, stick=0.0, exclude=()):
@@ -220,6 +309,8 @@ class Breakout:
     def __init__(self, stats=None):
         self.stats = {} if stats is None else stats      # the brain passes its lab counters (keys get a bo_ prefix)
         self.wave_max = 0      # latched: most grunts seen at once this wave (survives reset(new_wave=False))
+        self.orb_done = False
+        self.orb_seen = False
         self.reset()
 
     def reset(self, new_wave=True):
@@ -233,12 +324,19 @@ class Breakout:
         self.out = False
         self.cool = 0
         self.prev = 0          # last heading this module chose (evade stickiness)
-        self.mode = 0          # what the last pre() did: 0 nothing, 1 breakout, 2 evade (lab trace only)
+        self.mode = 0          # what the last pre() did: 0 nothing, 1 breakout, 2 evade, 3 orbit (lab trace only)
+        self.orb = False       # orbit running
+        self.orb_dir = 1       # rotation direction held (+1 / -1)
+        self.orb_since_flip = 99
+        self.orb_lo = 0        # consecutive ticks with <= ORBIT_K grunts
+        self.orb_h = 0         # heading the orbit chose on the last tick
+        self.orb_done = self.orb_done if not new_wave else False   # handed back this wave (survives a death in the wave)
+        self.orb_seen = self.orb_seen if not new_wave else False   # an orbit started this wave
 
-    def swarm_wave(self, n_all):
+    def swarm_wave(self, n_all, ng=None):
         """Update the per-wave grunt latch with this tick's grunt count; True when the wave is a swarm wave."""
         self.wave_max = max(self.wave_max, n_all)
-        return self.wave_max >= SWARM_EVADE_WAVE_NG
+        return self.wave_max >= (SWARM_EVADE_WAVE_NG if ng is None else ng)
 
     def _count(self, k):
         self.stats["bo_" + k] = self.stats.get("bo_" + k, 0) + 1
@@ -252,8 +350,9 @@ class Breakout:
         if BREAKOUT:
             n, octs = swarm_stats(px, py, grunts)
             if not self.active:
-                if self.cool == 0 and n >= BREAKOUT_N and octs >= BREAKOUT_OCT:
-                    costs = corridor_costs(px, py, grunts, hulks)
+                if self.cool == 0 and n >= BREAKOUT_N and octs >= BREAKOUT_OCT and (
+                        not BREAKOUT_WALL or self.swarm_wave(len(grunts), ORBIT_WAVE_NG)):
+                    costs = corridor_costs(px, py, grunts, hulks, BREAKOUT_WALL > 0)
                     self.h0 = best_heading(costs)
                     self.active, self.age, self.picks, self.since_pick, self.out = True, 0, 1, 0, False
                     self._count("starts")
@@ -261,10 +360,15 @@ class Breakout:
                 self._step(px, py, grunts, hulks)
             if self.active:
                 self._count("ticks")
-                if BREAKOUT_FIRE and not self.out and lane_grunt(px, py, self.h0, grunts):
+                if BREAKOUT_FIRE and not self.out and (BREAKOUT_FIRE >= 2 or lane_grunt(px, py, self.h0, grunts)):
                     fr = self.h0
                 self.mode = 1
                 return self.h0, fr
+        if ORBIT > 0:
+            res = self._orbit(px, py, grunts, hulks, mv)
+            if res is not None:
+                self.mode = 3
+                return res, fr
         if SWARM_EVADE > 0:
             allowed = True
             if SWARM_EVADE_WAVE_NG > 0:
@@ -300,8 +404,10 @@ class Breakout:
             return self._end("timeout")
         if self.out and n250 < 3:
             return self._end("clear")
-        costs = corridor_costs(px, py, grunts, hulks)
+        costs = corridor_costs(px, py, grunts, hulks, BREAKOUT_WALL > 0)
         blocked = runway(px, py, self.h0) < RUNWAY_MIN
+        if blocked and BREAKOUT_WALL:
+            return self._end("wall")                       # reached the wall: hand over (to the orbit)
         if self.since_pick >= REPICK_MIN_TICKS and (blocked or costs[self.h0] > min(costs.values()) + REPICK_MARGIN):
             if self.picks > BREAKOUT_REPICKS:
                 return self._end("repicks")
@@ -310,6 +416,55 @@ class Breakout:
             if h != self.h0:
                 self.h0, self.picks, self.since_pick = h, self.picks + 1, 0
                 self._count("repicks")
+
+    def _orbit(self, px, py, grunts, hulks, mv):
+        """The orbit phase. -> heading, or None when it does not act this tick (not started / handed back / enclosed)."""
+        if self.orb_done or not self.swarm_wave(len(grunts), ORBIT_WAVE_NG):
+            return None
+        n = len(grunts)
+        if n <= ORBIT_K:
+            self.orb_lo += 1
+            if self.orb_lo >= ORBIT_HANDBACK_TICKS:        # debounced: a death animation shows a partial grunt list
+                if self.orb or self.orb_seen:
+                    self._count("orbit_handbacks")
+                self.orb, self.orb_done = False, True
+            return None
+        self.orb_lo = 0
+        gap = max_gap(px, py, grunts)
+        if not self.orb:
+            if gap < ORBIT_GAP:
+                self._count("orbit_pre_ticks")             # still inside the ring: the escape (evade / breakout) runs
+                return None
+            self.orb, self.orb_seen, self.orb_since_flip = True, True, 99
+            self._count("orbit_starts")
+        elif gap < ORBIT_GAP_KEEP:
+            self._count("orbit_enclosed_ticks")            # enclosed again: yield to the escape for this tick
+            return None
+        self.orb_since_flip += 1
+        dx, dy = orbit_desired(px, py, grunts, self.orb_dir)
+        h = vec_heading(dx, dy)
+        if orbit_blocked(px, py, h, hulks) and self.orb_since_flip >= ORBIT_FLIP_MIN:
+            self.orb_dir = -self.orb_dir
+            self.orb_since_flip = 0
+            self._count("orbit_flips")
+            dx, dy = orbit_desired(px, py, grunts, self.orb_dir)
+            h = vec_heading(dx, dy)
+        self.orb_h = h
+        self._count("orbit_ticks")
+        return h
+
+    def death(self):
+        """Lab counter (never read by a decision): where the last decision was when the player died."""
+        if not (ORBIT or BREAKOUT_WALL):
+            return
+        if self.mode == 3:
+            self._count("death_orbit")
+        elif self.orb_done:
+            self._count("death_after_handback")
+        elif self.mode == 1:
+            self._count("death_breakout")
+        else:
+            self._count("death_before_orbit")
 
     def _end(self, why):
         self.active = False
@@ -321,6 +476,8 @@ class Breakout:
         if self.active and _angdist(mv, self.h0) > BREAKOUT_DEV:
             self._count("lane_kept")
             return self.h0
+        if self.mode == 3 and mv != self.orb_h:
+            self._count("orbit_planner_override")          # the planner judged the tangential move unsafe and won
         return mv
 
 

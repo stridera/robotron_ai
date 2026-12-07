@@ -136,7 +136,8 @@ REGISTRY = OrderedDict([
     ("FSM_BREAKOUT_N", ("6", "grunts within 150 px that start a breakout")),
     ("FSM_BREAKOUT_OCT", ("5", "octants (of 8) occupied by a grunt within 150 px that start a breakout")),
     ("FSM_BREAKOUT_MAX", ("90", "ticks a breakout may last")),
-    ("FSM_BREAKOUT_FIRE", ("1", "1 = fire along the corridor while a grunt stands in it (0 = the FSM's own fire)")),
+    ("FSM_BREAKOUT_FIRE", ("1", "1 = fire along the corridor while a grunt stands in it (0 = the FSM's own fire), "
+                                 "2 = fire along it every tick and keep that aim through the planner's FIREPLAN/FIRE_ALT")),
     ("FSM_BREAKOUT_AFTER", ("0", "1 = keep the heading commitment after the ring is left, until < 3 grunts within 250 px")),
     ("FSM_BREAKOUT_REPICKS", ("3", "how often a closed corridor may be re-picked before the breakout ends")),
     ("FSM_BREAKOUT_DEV", ("1", "compass steps (45 degrees each) the planner may turn the move away from the corridor")),
@@ -152,6 +153,17 @@ REGISTRY = OrderedDict([
                                        "swarm waves (60-80 at the start) from standard (35) and brain (25-30) waves")),
     ("FSM_SWARM_EVADE_RELEASE", ("0", "K, 0 = off. Evade stops once K or fewer grunts remain on screen")),
     ("FSM_SWARM_EVADE_FIRE", ("0", "1 = while evading, fire along the chosen corridor when a grunt stands in it")),
+    ("FSM_BREAKOUT_WALL", ("0", "1 = wall escape: breakout cost without the short-runway penalty (nearer empty wall wins), ends at "
+                                "the wall, starts only on a latched swarm wave (FSM_ORBIT_WAVE_NG)")),
+    ("FSM_ORBIT", ("0", "1 = orbit phase: on a latched swarm wave, once outside the ring and with more than FSM_ORBIT_K "
+                        "grunts, circle the grunt centroid at FSM_ORBIT_R px, hold the direction, flip only when a wall or hulk "
+                        "blocks, stay off the walls, the planner still overrides an unsafe move; hands back at <= FSM_ORBIT_K")),
+    ("FSM_ORBIT_R", ("150", "px standoff radius of the orbit")),
+    ("FSM_ORBIT_K", ("10", "grunts at or below which the orbit hands back to the stock FSM for the rest of the wave")),
+    ("FSM_ORBIT_WALL", ("60", "px from a wall inside which the orbit pushes inward")),
+    ("FSM_ORBIT_GAP", ("100", "degrees: the orbit starts when the largest angular gap between the grunts within 250 px is at least this")),
+    ("FSM_ORBIT_GAP_KEEP", ("60", "degrees: a running orbit yields to the escape when that gap falls below this")),
+    ("FSM_ORBIT_WAVE_NG", ("50", "G: the orbit (and FSM_BREAKOUT_WALL) act only on a latched swarm wave (see FSM_SWARM_EVADE_WAVE_NG)")),
     ("VSEARCH_ANTI_DITHER", ("0", "0 = off; 3 = block reversals (>= 135 degrees), 2 = also 90-degree turns, "
                                   "while the last heading is safe and the new one does not beat it by the margin")),
     ("VSEARCH_ANTI_DITHER_MARGIN", ("12", "px of clearance the new heading must beat the last one by to be allowed")),

@@ -3,8 +3,8 @@
 mame_lab_pkg.py feeds an EpTrace one record per in-play decision tick and one per death and writes
 `<stem>.jsonl.trace` (JSON lines: kind "t" tick, "d" death). Nothing here is read by the decision.
 
-  t: [step, wave, x, y, mv, fr, ng100, oct150, ng150, nearest_grunt_px, mode, all_grunts]   (mode: 0, 1 breakout, 2 evade; player position BEFORE the step)
-     plus "sc" (score) and "e" ([[name, x, y]] of every entity, integer pixels) for missile_signatures.py, which converts
+  t: [step, wave, x, y, mv, fr, ng100, oct150, ng150, nearest_grunt_px, mode, all_grunts]   (mode: 0, 1 breakout, 2 evade, 3 orbit; player position BEFORE the step)
+     plus "fh" (-1 no fire, 1 the first thing in the fire lane is a Hulk, else 0), "sc" (score) and "e" ([[name, x, y]] of every entity, integer pixels) for missile_signatures.py, which converts
      these records back to its own per-tick form (one trace implementation serves both the opening and the missile tools)
   d: step, wave, x, y, mv (the last command), ents = [[name, x, y]] of the non-family entities within 250 px
 signature.py turns these into the console-style opening statistics (docs/MAME_LAB.md).
@@ -14,6 +14,27 @@ import math
 
 SUFFIX = ".trace"
 FAMILY = frozenset(("Mikey", "Mommy", "Daddy"))
+_UNIT = {1: (0.0, -1.0), 2: (0.7071, -0.7071), 3: (1.0, 0.0), 4: (0.7071, 0.7071),
+         5: (0.0, 1.0), 6: (-0.7071, 0.7071), 7: (-1.0, 0.0), 8: (-0.7071, -0.7071)}
+LANE_HALF = 14.0         # px: how close to the fire line an entity must be to be hit
+
+
+def lane_first(x, y, fr, ents):
+    """What the shot fired along heading fr hits first: -1 no fire, 0 something else or nothing, 1 a Hulk
+    (a shot spent on a hulk; nothing in `fr` knows it, this reads the trace entities only)."""
+    if fr < 1 or fr not in _UNIT:
+        return -1
+    ux, uy = _UNIT[fr]
+    best, hit = 1e9, 0
+    for name, ex, ey in ents:
+        if name in FAMILY or name == "Player":
+            continue
+        rx, ry = ex - x, ey - y
+        al = rx * ux + ry * uy
+        if al <= 0.0 or al >= best or abs(rx * uy - ry * ux) > LANE_HALF:
+            continue
+        best, hit = al, (1 if name == "Hulk" else 0)
+    return hit
 
 
 def enclosure(x, y, ents):
@@ -43,7 +64,7 @@ class EpTrace:
         """ents = [(name, x, y)] in planner pixels."""
         n100, o150, n150, near = enclosure(x, y, ents)
         self.lines.append(dict(k="t", v=[step, wave, round(x, 1), round(y, 1), mv, fr, n100, o150, n150, near, mode, sum(1 for e in ents if e[0] == "Grunt")],
-                               sc=score, e=[[n, round(ex), round(ey)] for n, ex, ey in ents]))
+                               sc=score, fh=lane_first(x, y, fr, ents), e=[[n, round(ex), round(ey)] for n, ex, ey in ents]))
 
     def death(self, step, wave, x, y, mv, ents):
         near = [[n, round(ex, 1), round(ey, 1)] for n, ex, ey in ents

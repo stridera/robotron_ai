@@ -652,13 +652,27 @@ def _alternate_fire(sprites, fire, mv=0):
     return fire
 
 
-def clearance_search(sprites, fsm_mv, first_fire):
+FIRE_CHANGES = {"fireplan": 0, "alt": 0}     # lab counters (never read by a decision): fire aims the planner changed
+
+
+def clearance_search(sprites, fsm_mv, first_fire, keep_fire=False):
     """Guarded multi-step clearance override (see _clearance_search_impl),
-    plus the opt-in FIRE_ALT fire-direction alternation."""
+    plus the opt-in FIRE_ALT fire-direction alternation.
+    keep_fire (FSM_BREAKOUT_FIRE=2 during the wall escape): the planner still chooses the move but the fire aim
+    first_fire is kept; FIREPLAN / FIRE_ALT changes are only counted in FIRE_CHANGES."""
     mv, fire = _clearance_search_impl(sprites, fsm_mv, first_fire)
     if ANTI_DITHER > 0:
         global LAST_MV
         LAST_MV = mv
+    if keep_fire:
+        if fire != first_fire:
+            FIRE_CHANGES["fireplan"] += 1
+        global LAST_FIRE
+        f2 = _alternate_fire(sprites, first_fire, mv) if FIRE_ALT else first_fire
+        if f2 != first_fire:
+            FIRE_CHANGES["alt"] += 1
+        LAST_FIRE = first_fire                       # what is actually sent
+        return mv, first_fire
     if FIRE_ALT:
         fire = _alternate_fire(sprites, fire, mv)
     return mv, fire
