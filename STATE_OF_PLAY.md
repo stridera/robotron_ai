@@ -1,4 +1,4 @@
-# Robotron 2084 bot — state of play (updated 2026-12-04)
+# Robotron 2084 bot — state of play (updated 2026-12-07)
 
 A single-page orientation for anyone (or any fresh context) picking this up.
 Facts only; every number below comes from a logged run. The complete history of
@@ -7,31 +7,45 @@ every attempt since March 2026, written for non-engineers, is
 depends on Claude's project-memory notes (their content is folded into the two
 docs; see section 8).
 
-## 00. 2026-12-04: where things stand after round 23
+## 00. 2026-12-07: where things stand after round 24
 
 This section is current; sections 0a and below are dated history and keep their dates. The experiment-by-experiment record of
-this round is in [WHAT_WE_TRIED.md](WHAT_WE_TRIED.md), "The Dec 3-4 round"; the operator's instructions are in
-the round 23 notes.
+the last two rounds is in [WHAT_WE_TRIED.md](WHAT_WE_TRIED.md), "The Dec 3-4 round" and "The Dec 7 round"; the operator's instructions are in
+the round 23 notes and the round 24 notes.
 
-**Status.** The console sits at a mean wave of about 41.7 and NET about -0.057 per wave (it buys about one life a wave and loses
+**Status.** The console sits at a mean wave of about 41.7 (100 base games, record W80), deaths per wave 1.068, NET -0.056 (it buys about one life a wave and loses
 slightly more than one). The hardware latency budget is spent (rounds 15-20, below). Since November every planner or targeting knob screened
-in the MAME lab has lost or tied, except two that are real but small: gated swarm evasion (NET-neutral in the lab) and the tick-scale fix
-(a bug fix whose value can only be measured on the console). The build is `main` c61e0d3 plus four merged lab branches (start-wave tooling, grunt-opening knobs,
-missile knobs with the tick-scale fixes, spare-a-grunt v2): 356 tests pass, the golden-hash file is unchanged, the knob registry went from 49 to 90
-knobs, and with every new knob off the lab is identical to the stored arms (20 of 20 natural games, 20 of 20 start-wave episodes).
+in the MAME lab has lost or tied, except gated swarm evasion (real on single waves, NET-neutral in the lab). The tick-scale fix was tested on the console this
+round and is closed: it works as built and changes nothing. The first console session of swarm evasion did not test it, because of a console-only bug (below), fixed in `4d57a28`.
+The operator's own opening for the grunt waves was built and lost in the lab in the bot's hands.
 
-**Console baseline.**
+**Build.** `main` fcb8ebc (c61e0d3 plus four merged lab branches: start-wave tooling, grunt-opening knobs, missile knobs with the tick-scale fixes, spare-a-grunt v2) plus
+the `lab/grunt-orbit` branch (orbit phase and wall escape knobs, hulk-lane trace field, `orbit_report.py`) and `4d57a28` (console knob-state resets, `BUILD_ID`), merged at a49d7d6.
+**Not pushed to main yet** (awaiting Strider's go-ahead). Build id `r24-20261207`: the console prints `[cli] build: r24-20261207` under `knobs pinned:` and writes `build_id` to `report.json`.
+383 tests pass (`~/robotron_box/.venv/bin/python -m unittest discover -s robotron_ai/tests -t .`, run from the parent of a directory named `robotron_ai`; the lab venv lacks cv2 and shows 6 false failures in `test_trace`);
+`tests/test_behaviour_knobs.py` is unchanged and the knobs-off identity was re-proved on 893 start-wave episodes. The knob registry (90 knobs after Dec 3-4) gained the orbit and wall-escape knobs.
 
-| batch | games | mean wave | best | NET |
-|---|---|---|---|---|
-| Nov 12 (earlier build) | 60 | 42.0 | 80 | -0.056 |
-| `base4`, Nov 27 + Nov 28 (build c61e0d3, no knobs, 20 games each: 42.2 and 40.5) | 40 | 41.4 | 79 | -0.057 (deaths/wave 1.072) |
-| current defaults, all | 100 | 41.7 (95% 39.2-44.3) | 80 | -0.054 to -0.060 in each of the five sessions |
+**Console results (build c61e0d3 for the base sessions, fcb8ebc for the Dec 4-7 sessions; the operator's rig, Magewell low-latency capture, direct-wired pad).**
 
-The Nov 12 and `base4` means differ by -0.6 waves (p = 0.82), the rig health fields (capture rate, score reading, response time) are the same: no drift, and the
-build with the new knobs off plays like the old one. A 20-game session's mean wave moves between 40.5 and 43.1; its NET hardly moves. 40 against 60 games
-resolves about 0.01 NET but only about 7 waves, so **console comparisons are judged on NET** from now on, not on the mean wave. Data arrives through Box
-(`robotron-box-pull`, files land in `~/robotron_box/`; Strider triggers pulls, there is no timer); the analysis is in `~/robotron_box/analysis_base4/`.
+| batch | games | mean wave | best | deaths/wave | NET |
+|---|---|---|---|---|---|
+| Nov 12 (earlier build) | 60 | 42.0 | 80 | | -0.056 |
+| `base4`, Nov 27 + Nov 28 (20 games each: 42.2 and 40.5) | 40 | 41.4 | 79 | 1.072 | -0.057 |
+| base, all current defaults | 100 | 41.7 (95% 39.2-44.3) | 80 | 1.068 | -0.056 |
+| `tickfix`, Dec 4 | 20 | 42.8 | 79 | 1.061 | -0.053 |
+| `tickfix`, Dec 6 (same command) | 20 | 31.4 | 56 | 1.048 | -0.074 |
+| `tickfix`, pooled | 40 | 37.1 | | | against base: -0.006 [-0.015, +0.002] |
+| `swarm`, Dec 7 (latch bug, see below) | 20 | 33.1 | 72 | 0.983 | -0.072 |
+
+All three Dec sessions: knobs confirmed pinned in the console text, no warnings or reconnects.
+The Nov 12 and `base4` means differ by -0.6 waves (p = 0.82) and the rig health fields are the same: no drift, and the new-knob build with knobs off plays like the old one.
+Data arrives through Box (`robotron-box-pull`, files land in `~/robotron_box/`; Strider triggers pulls, there is no timer); the base analysis is in `~/robotron_box/analysis_base4/`.
+
+**Correction to the Dec 4 version of this section: console NET is not independent of the mean wave.** That version said a 20-game session's NET "hardly moves", that 40 against 60 games
+"resolves about 0.01 NET but only about 7 waves", and that console comparisons are judged on NET. That is wrong. The console starts with 3 men and grants one per 25,000 points, so the men lost at game over
+are 3 + floor(score / 25,000) (checked on 160 of 160 games); a session's NET is (mean fractional men - 3) / mean wave, and over 8 sessions the correlation of NET with 1 / mean wave is -0.98 (fit: NET = -2.34 / mean wave).
+Console NET and mean wave have the same resolution; 40 games against our 100 cannot show a change smaller than about five waves. **Console comparisons are judged on the mean wave and on mechanism counts** (deaths by killer, by wave type,
+rescues per wave), not on NET. NET stays valid for lab start-wave episodes, where the number of lives is fixed and it is independent of the mean wave.
 
 **Where the lives go** (100 console games, waves 11+; per-wave deaths are reconstructed because the lives display caps at 8 icons, 38% of waves interpolated; HUD-only counts agree):
 
@@ -41,9 +55,33 @@ resolves about 0.01 NET but only about 7 waves, so **console comparisons are jud
 | brain waves (ending in 0 or 5) | 1.45-1.59 | +0.27 to +0.36 | cruise missiles 53% of deaths; about 10 rescues a wave pay for it |
 | all other waves | about 1.1 | about -0.26 | |
 
-Bringing the waves ending in 9 to the other digits' NET would return about 215 lives per 100 games (about +0.05 NET): a static upper bound.
+Bringing the waves ending in 9 to the other digits' NET would return about 215 lives per 100 games: a static upper bound.
 
-**Closed this round (all default OFF in the code; numbers in WHAT_WE_TRIED.md).**
+**Round 24 results (numbers and mechanisms in WHAT_WE_TRIED.md, "The Dec 7 round").**
+
+- **Tick fix (`VSEARCH_THREAT_TICK_FIX=1 VSEARCH_FIRE_TICK_FIX=1 VSEARCH_PLAYER_STEP_MULT=1.08): closed, no gain, stays default off.** Pooled 40 games: mean wave 37.1 against base 41.7, -4.6 [-9.6, +0.7], p = 0.06; NET -0.006 [-0.015, +0.002].
+  Verified engaged by replaying the logged frames: with the knobs on the planner matches the console's moves on 96.9% / 93.3% of ticks in the two sessions (knobs off 86.9% / 84.9%); the planner's threat step over the real step
+  is now 0.996-1.002 for missiles and shells (was 0.855-0.871); the choice differs from knobs-off on about 15% of ticks. No behavioural gain: projectile deaths per wave unchanged against the two `base4` sessions
+  (missile 0.125 to 0.125, spark 0.254 to 0.241, shell 0.142 to 0.148), no earlier reaction distance. Measured player step multiplier 1.079 (Dec 4) and 1.061 (Dec 6).
+- **The `swarm` session (`FSM_SWARM_EVADE=4 _R=150 _MODE=1 _H=8 _WAVE_NG=50`) did not test gated swarm evasion.** Mean wave 33.1 (best 72, deaths/wave 0.983, points/wave 22,785 against 25,297 base, NET -0.072); mean wave against base -8.6 [-15.4, -1.3].
+  Bug: on the console `play_vision_game` never called `brain.reset` on a wave change or a death (the lab loop does), so the `_WAVE_NG` latch (`wave_max` in `engine/grunt_open.py`) set on wave 9 and stayed set for the rest of every game.
+  Replay: latch set on 100% of ticks on waves 10-40; evasion acted on 15.5% of ticks on ordinary waves 11-40 and 13.5% on brain waves (should be 0%); on ticks where the stuck and the correctly gated replays differ,
+  the console matched the stuck one 83.7% against 6.7%. Consequence: rescues per wave 4.75 against 5.25-5.42 in all seven other sessions; the score deficit is almost all rescue points (-2,530 a wave) and little kill points (-126 a wave).
+  On waves ending in 9, where the gate is open anyway, it worked as designed: grunt deaths 0.50 against 1.15 per wave, deaths per wave 1.56 against 1.81 (-0.25 [-0.55, +0.07], 42 waves).
+- **Fix: commit `4d57a28`.** `ChampionBrain.reset_knob_state(new_wave)` resets only the state owned by default-off knobs; `harness.console_knob_resets` calls it after `bookkeeper.feed` on a debounced wave change (`new_wave=True`)
+  and on a death (`new_wave=False`, which keeps the latch). The velocity tracker, projectile coaster and `last_mv` are deliberately NOT reset on the console (stock console play has never reset them, and knobs-off decisions read them).
+  Same commit: `BUILD_ID`. **Lesson:** the lab harness and the console harness differ in their reset calls, so any knob with per-wave or per-life state must keep that state where `reset_knob_state` clears it;
+  a knob that is clean in the lab is not thereby clean on the console.
+- **The operator's opening, in the lab** (start-wave W19 / W29 / W39, ACT 4, 300 episodes per cell, branch `lab/grunt-orbit`; results in `results/dec07/gruntorbit/`): A0 = hulk no-fire (`FSM_HULK_NOFIRE=1 VSEARCH_FIREPLAN_HULK_R=0`) alone: deaths saved +0.05 / +0.13 / +0.10 (all intervals include 0),
+  fresh seed +0.02 / +0.06 / +0.01; natural ACT 4, 327 paired games, NET -0.0047 [-0.0106, +0.0008]: no effect (hulks are first in the fire lane on 6.6% of fire ticks on W19, 8.1% on W29). A = G2 + hulk knobs: deaths saved
+  +0.23 [+0.04, +0.43] / +0.21 [-0.02, +0.45] / +0.34 [+0.07, +0.61]; fresh seed +0.20 / +0.24 / +0.43, all significant; economy +0.09 / +0.15 / +0.37; natural ACT 4, 326 paired games, NET -0.0003 [-0.0062, +0.0058]: the same as G2 alone.
+  B150 / B200 = orbit phase after the ring exit at 150 / 200 px standoff on top of A: against base deaths saved -0.03 / -0.08 / -0.04 and +0.12 / -0.01 / +0.02; worse than A by 0.23 / 0.32 / 0.41 and 0.09 / 0.24 / 0.36 deaths per wave;
+  rescues -0.7 to -0.9 per wave; the planner overrode the orbit move on 51-58% of orbit ticks. C = escape to the nearest empty wall with unconditional lane fire (`keep_fire`, FIRE_ALT / FIREPLAN suppressed): -1.95 / -2.57 / -2.62 deaths per wave
+  (more deaths), 10-29% of episodes did not clear, clear time +7 to +8 s, about 1.8 deaths per episode inside the breakout itself. Lost.
+- **Rig note.** The bot's tick p50 stepped from 57.5 to 60.5 ms and the trace capture rate from about 115 to about 125 per second at game 15 of the Dec 6 session; all of Dec 7 ran in that state. It does not explain the short Dec 6 session
+  (games 1-14 were already short: mean wave 30.6 against 33.5 for games 15-20). Cause unknown; the operator was asked.
+
+**Closed in earlier rounds (all default OFF in the code; numbers in WHAT_WE_TRIED.md).**
 
 | idea | result |
 |---|---|
@@ -52,37 +90,34 @@ Bringing the waves ending in 9 to the other digits' NET would return about 215 l
 | ungated `FSM_SWARM_EVADE` | saves 0.24-0.34 deaths/wave on W19/29/39 but natural-game NET -0.018 [-0.042, +0.007] (acts on 14% of ticks) |
 | spare-a-grunt v2 (`FSM_SPARE_*`, `engine/spare_grunt.py`) | NET -0.014 [-0.039, +0.009] (danger 90 px, start 3), -0.018 [-0.042, +0.005] (start 2), -0.040 [-0.064, -0.016] (45 px); holds in 6-10% of waves, about 0.65 rescues each, at most about +0.01 NET |
 | missile knobs (`FSM_MISSILE_LANE_R` and friends, `FSM_MISSILE_FIRE_R`, `FSM_MISSILE_STALL`, `VSEARCH_W_MISSILE`, `VSEARCH_MISSILE_STRAIGHT`) | 15 mini-screen arms all worse on W30; full screens: lane 160 + empty-only economy -0.03 to -0.19 per episode (W35 significant), missile weight 1.2 -0.04 to +0.09, none significant; missile deaths stay about 1.0 per episode while the override takes shots from grunts and progs |
+| tick-scale fix (`VSEARCH_THREAT_TICK_FIX`, `_FIRE_TICK_FIX`, `_PLAYER_STEP_MULT`) | console Dec 4 + Dec 6: engaged, no gain, see above |
+| orbit (`FSM_ORBIT`), wall escape (`FSM_BREAKOUT_WALL`, `FSM_BREAKOUT_FIRE=2`), hulk no-fire as a grunt-wave opening | see above (Dec 7) |
 | Nov 13 and Nov 26 screens (walls, fallback aim, spark sidestep, enforcer hunt, sphereoid fire, save-a-grunt v1) | 7 arms on Nov 13 and 12 on Nov 26, none better than base (section 5g) |
 
 **Real but small: gated swarm evasion, setting G2** = `FSM_SWARM_EVADE=4 FSM_SWARM_EVADE_R=150 FSM_SWARM_EVADE_MODE=1 FSM_SWARM_EVADE_H=8 FSM_SWARM_EVADE_WAVE_NG=50`
 (acts only on a wave whose grunt count peaked at 50+; bit-identical to base on W23 and W30). On confirmation seeds (ACT 4) it saves +0.19 / +0.26 / +0.35 deaths per wave on W19 / W29 / W39
-(all intervals exclude zero; economy +0.09 / +0.16 / +0.29). Whole games: ACT 8, 300 games, NET -0.004 [-0.023, +0.016]; ACT 4, 746 paired games, NET -0.0011 [-0.0045, +0.0024],
-deaths per wave -0.0082 [-0.0145, -0.0017], deaths on waves ending in 9 1.703 -> 1.621. The saved lives are paid back in rescues and kills. Default off; a second-priority console arm
-(tag `swarm`) because console games reach W29 and W39 far more often than lab games.
+(all intervals exclude zero; economy +0.09 / +0.16 / +0.29). Whole lab games: ACT 8, 300 games, NET -0.004 [-0.023, +0.016]; ACT 4, 746 paired games, NET -0.0011 [-0.0045, +0.0024],
+deaths per wave -0.0082 [-0.0145, -0.0017], deaths on waves ending in 9 1.703 -> 1.621. The saved lives are paid back in rescues and kills. Default off. It has not yet been tested on the console
+(the Dec 7 session ran with a stuck latch).
 
-**Current candidate: the tick-scale fix (console test pending).** Tracked velocities are px per decision tick and the planner step is one decision tick, but
-`clearance_planner.py` multiplies threat velocities by `TICK_SCALE` (k about 0.864 on the console) again; the same error is in `_alternate_fire`, the player velocity (divided by k)
-and the laser lead (56 px should be 56 x k). Measured on five console sessions, planner step / real step is 0.84-0.88 for missiles and shells, 0.83-0.86 for sparks and hulks,
-0.79-0.80 for grunts, and the player's real step is 1.06-1.10 x DXY x k. Clamps and horizons are correct. The lab runs at k = 1 and cannot show it, so the error was injected
-(`LAB_THREAT_SCALE_INJECT`, ACT 8, 300 paired natural games): threat x0.864 NET -0.018 [-0.042, +0.006]; x0.75 -0.035 [-0.061, -0.008]; x0.93 -0.033; x1.08 -0.028; fire x0.864 -0.019; both -0.016.
-Estimate of the console gain: about +0.02 NET, weak (no single arm clearly non-zero; the error in the opposite direction costs as much, so the lab base sits on a flat optimum, and the console margins
-were tuned with the error present). Fix knobs, default off: `VSEARCH_THREAT_TICK_FIX=1`, `VSEARCH_FIRE_TICK_FIX=1`, `VSEARCH_PLAYER_STEP_MULT=1.08`; `tests/test_tick_scale_fix.py` pins the behaviour
-at k = 0.864 and the knobs-off identity with c61e0d3. **Next:** two 20-game console sessions tagged `tickfix` with the three knobs, judged on NET against the 100 base games; then the optional `swarm` arm.
-Do not test the two together until each has been judged alone.
+**Next console test (the round 24 notes).** The operator downloads `main` into a fresh `C:\robotronai26` (build `r24-20261207`; check the `[cli] build:` line). (1) One `base5` session, no knobs: checks the rig after two short sessions in a row.
+(2) Two `swarm2` sessions, the same five swarm knobs as above: judged on deaths and points on the waves ending in 9 against the 290 base waves of that kind, because the expected effect (a quarter of a man per grunt wave, partly given back in rescues,
+one or two waves over a game) is below what 40 games resolve in the mean wave. If only two sessions: `base5` and one `swarm2`. (3) Optional: a `--simulate` session tagged `human`, where a person plays by hand and the trace records the player position and the enemies'
+(15 Hz), to measure what the player does in the first ten seconds of waves 9, 19 and 29; untried with a person playing, so it may misbehave.
 
-**Open ideas, not tried.** (1) An opening for the grunt waves informed by how a person plays them (asked how a person opens waves 9, 19 and 29; the bot's two attempts were "run for the gap", worse, and
-"drift to the least blocked side", a little better). (2) Grunt deaths on the deep brain waves (grunts are 12-29% of deaths on W25-W40 in the lab, rising with depth; the missile knobs did not address them).
-(3) The console test of G2 alone, and only after that G2 and the tick fix together.
+**Open ideas, not tried.** (1) An opening for the grunt waves built from a recording of how a person plays them (the described plan was built and lost; the recording would show what the description leaves out). (2) Grunt deaths on the deep brain waves
+(grunts are 12-29% of deaths on W25-W40 in the lab, rising with depth; the missile knobs did not address them). (3) G2 together with the tick fix: not planned, since the tick fix is closed.
 
 **Lab capabilities (docs/MAME_LAB.md).**
 - Single-wave episodes: `--start-wave N`, `--start-lives K`, `--start-lives-dist`, `--max-waves K`, `tools/mamelab/wave_stats.py`. The lab pokes the ROM's wave counter so the game builds wave N itself; the
   RAM block that defines the wave is identical to naturally reached waves 9 and 19, and deaths per wave poked against natural are 1.60 against 1.58 (W9) and 2.11 against 1.91 (W19). Deep waves (W29, W39 and the deep brain waves)
-  can now be tested, in minutes per 300 episodes. The lab can no longer be described as unable to reach deep waves; what it still cannot do is run the console's 57 ms decision tick (k = 1 only), which is why
-  the tick error is injected.
+  can now be tested, in minutes per 300 episodes. What the lab still cannot do is run the console's 57 ms decision tick (k = 1 only), which is why the tick error was injected.
+  It also differs from the console in its reset calls (the Dec 7 bug): a knob with per-wave state needs a console-path check, not only a lab one.
 - Base cells (9 lives, 300 episodes, seed base 20261203), deaths per wave ACT 8 / ACT 4: W9 1.75/1.49, W19 2.64/2.26, W29 3.47/2.95, W39 4.06/3.68, W25 1.90/1.60, W30 2.24/1.81, W35 2.97/2.50, W40 3.06/2.72.
   ACT 4 tracks the console better (natural ACT 4 lab games average about 19 waves, NET -0.066).
 - The lab ends a game when the header lives reach 0, so a default lab game plays 2 lives, not 3; CMOS difficulty is 3.
-- Instruments: `LAB_TRACE=1` per-tick trace, opening statistics (`signature.py`, `abreport.py`), missile signatures, tick-scale injection (`LAB_THREAT_SCALE_INJECT`, `LAB_FIRE_SCALE_INJECT`), spare-a-grunt counters.
+- Instruments: `LAB_TRACE=1` per-tick trace (field `fh`: first object in the fire lane is a Hulk), opening statistics (`signature.py`, `abreport.py`), `orbit_report.py` (paired per-cell report for the grunt-orbit round),
+  missile signatures, tick-scale injection (`LAB_THREAT_SCALE_INJECT`, `LAB_FIRE_SCALE_INJECT`), spare-a-grunt counters, orbit / wall-escape counters (`bo_*`).
 
 ## 0a. 2026-09-14/15: fire alternation — waves 117, 90 and 198 on real vision
 

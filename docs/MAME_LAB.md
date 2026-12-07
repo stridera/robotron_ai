@@ -20,6 +20,7 @@ $PY tools/mamelab/run_ab.py --help
 | `tools/mamelab/pin_checkout.sh` | `git archive` a rev into the pinning dir and print the path for `--checkout` |
 | `tools/mamelab/startwave.py`, `wave_stats.py`, `startwave_table.py`, `wavestate_compare.py`, `same_games.py` | start-wave episodes: patched server, per-wave statistics, base table, authenticity diff, "same games" check (section "Start-wave episodes") |
 | `tools/mamelab/trace_ep.py`, `signature.py`, `abreport.py`, `abtable.py` | opening statistics (2026-12-03), built on the `LAB_TRACE=1` per-tick trace (section "Missile lab"): `signature.py DIR` = deaths in the first 10 s of a life, reversals/s, net displacement at 1 s and 3 s, death position class and killer bearing; `abreport.py DIR` = paired deaths / score / lives economy (score/25000 - deaths) with intervals plus the same opening numbers per arm; `abtable.py STAGE` = one line per setting and wave |
+| `tools/mamelab/orbit_report.py` | the grunt-orbit round (2026-12-07): one paired line per start-wave cell (section "Grunt-orbit lab") |
 | `tools/mamelab/missile_signatures.py`, `missile_screen.py`, `killer_shift.py` | the cruise-missile round and the tick-scale injection (sections "Missile lab" and "Tick-scale injection") |
 | `tools/analyze_collision_mame.py` | validity filter + W5-25 band; shared with `run_collision_mame_fresh.py`, imported by run_ab and ab_stats |
 | `~/Code/robotron/mame_lab.py` | the OLD ("legacy") lab loop, driven by `tools/run_collision_mame_fresh.py` |
@@ -366,3 +367,17 @@ from `mame_lab_pkg.py`), `death_after_<reason>` (death within 20 ticks of a rele
 `FSM_SPARE_LOG=/path/prefix` writes one JSON line per lost grunt (last 16 ticks of context) to `prefix.<pid>`.
 Old-knob diagnostics: `FSM_SAVE_DIAG=1` adds `dg_*` counters to `FSM_SAVE_GRUNT` (dropouts, identity switches, lanes through the
 protected grunt by fire path). Sanity: `FSM_SPARE_GRUNT=1 FSM_SPARE_START=0` never spares and is bit-identical to base.
+
+## Grunt-orbit lab (2026-12-07)
+
+Tools for the round that tested the operator's grunt-wave opening (`WHAT_WE_TRIED.md`, "The Dec 7 round"). All of it only reads state or sits behind default-off knobs; with every new knob off the lab is bit-identical to the stored base cells (re-proved on 893 start-wave episodes).
+
+* `tools/mamelab/orbit_report.py DIR [DIR ...] [--counters] [--hulk]`: one line per start-wave cell, paired over the trials both arms played (arm 0 = base, arm 1 = the knob arm; stdlib only): deaths per episode of both arms,
+  deaths A-B (positive = fewer with the knob arm) and economy B-A (score / 25000 - deaths) with 95% bootstrap intervals, rescues per episode and B-A, time to clear (seconds = decision ticks / 15, B-A over the episodes cleared in both)
+  and the cleared share. `--counters` adds the `bo_*` mechanism counters of the knob arm (sums over episodes, the number of episodes with a nonzero orbit or breakout start, orbit ticks, how often the planner overrode the orbit move,
+  flips and hand-backs). `--hulk` adds the share of fire ticks whose first lane object is a Hulk (needs `LAB_TRACE=1` traces).
+* Trace field `fh` in `trace_ep.py` (`LAB_TRACE=1`): per tick, -1 no fire, 1 the first thing in the fire lane is a Hulk, 0 otherwise. In the base cells Hulks are first in the lane on 6.6% (W19) and 8.1% (W29) of fire ticks.
+  The trace's `mode` field has a new value 3 for the orbit.
+* Knobs (default off, `knobs.py`): `FSM_ORBIT` (+ `_R`, `_K`, `_WALL`, `_GAP`, `_GAP_KEEP`, `_WAVE_NG`), `FSM_BREAKOUT_WALL`, `FSM_BREAKOUT_FIRE=2` (the planner keeps the lane aim during the wall escape: `keep_fire` in `clearance_search`),
+  and the existing `FSM_HULK_NOFIRE`, `VSEARCH_FIREPLAN_HULK_R`. FIREPLAN and FIRE_ALT, both on in the lab, otherwise override a lane aim, which is why the escape needs `keep_fire`.
+* Run layout: base cells traced with `LAB_TRACE=1` (seed 20261203, ACT 4, 300 episodes on W19 / W29 / W39), then B-only batches against them (`run_ab.py --a-from`, `--b-port-offset`); results in `results/dec07/gruntorbit/` (`PROGRESS.md`, `arms.sh`, `*_table.txt`).
