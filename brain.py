@@ -369,6 +369,15 @@ class ChampionBrain:
         if self.coaster is not None:
             self.coaster.reset()
         self.last_mv = 0
+        self.reset_knob_state(new_wave)
+
+    def reset_knob_state(self, new_wave=True):
+        """Clear ONLY the per-wave state owned by default-off knobs (missile-stall history, save/spare-grunt state,
+        wall-leave dwell, grunt-opening corridor + evade memory + wave latch, anti-dither heading). reset() calls it;
+        so does the console loop (harness.play_vision_game) on a bookkeeper wave change / death, where reset() itself
+        must NOT run: the velocity tracker, projectile coaster and last_mv are what the stock console bot has always
+        carried across waves, and every knob-off decision reads them. new_wave=False (death inside the wave) keeps
+        FSM_SWARM_EVADE_WAVE_NG's grunt latch."""
         self.mk.reset()
         self._save_reset()
         cp.reset_wall_state()                 # FSM_WALL_LEAVE dwell / leaving mode

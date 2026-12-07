@@ -301,6 +301,9 @@ class FakeBrain:
     def reset(self):
         pass
 
+    def reset_knob_state(self, new_wave=True):
+        pass
+
 
 class VisionLoopIntegrationTest(unittest.TestCase):
     """play_vision_game feeds the trace after the command is sent and the

@@ -608,6 +608,21 @@ class TickDurations:
 
 
 # ── Hardware game loop (vision only, no memory) ─────────────────────────────
+def console_knob_resets(brain, bookkeeper, prev):
+    """Per-wave / per-death reset of the default-off knobs' state on the console path, which (unlike the lab's
+    play_memory_game) never calls brain.reset() mid-game. `prev` = (wave, deaths) as of the last call, (None, 0)
+    at the start; returns the new pair. A change of the bookkeeper's debounced wave from a known value ->
+    brain.reset_knob_state(new_wave=True); a rise of its death count (the 'death' event) on the same wave ->
+    new_wave=False. Only knob-owned state is touched (never the velocity tracker / coaster / last_mv)."""
+    wave, deaths = bookkeeper.wave, bookkeeper.deaths
+    pwave, pdeaths = prev
+    if pwave is not None and wave is not None and wave != pwave:
+        brain.reset_knob_state(new_wave=True)
+    elif deaths > pdeaths:
+        brain.reset_knob_state(new_wave=False)
+    return (wave if wave is not None else pwave), deaths
+
+
 def play_vision_game(brain, perception, controller, *, hz: float = 15.0,
                      start_seq: bool = False, debug: bool = False,
                      visualizer=None, bookkeeper=None, hud_reader=None,
@@ -658,6 +673,7 @@ def play_vision_game(brain, perception, controller, *, hz: float = 15.0,
     games_done = 0
     prev_go = False
     nav_fails = 0       # consecutive failed recoveries -> escalate to escape
+    knob_prev = (None, 0)   # bookkeeper (wave, deaths) at the last console_knob_resets
     trace_summary = None
     try:
         while True:
@@ -716,6 +732,7 @@ def play_vision_game(brain, perception, controller, *, hz: float = 15.0,
                     and n % hud_every == 0 and frame is not None):
                 r = hud_reader.read(frame)
                 bookkeeper.feed(r, player_visible=(obs.player is not None))
+                knob_prev = console_knob_resets(brain, bookkeeper, knob_prev)
                 if telemetry is not None:
                     telemetry.hud(r, frame)
                 # Deaths need no input (the game respawns automatically; the

@@ -41,6 +41,8 @@ from collections import Counter, deque
 
 import numpy as np
 
+from . import BUILD_ID
+
 _PKG_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_DIR = os.path.join(_PKG_DIR, "logs", "hardware_report")
 SESSIONS_DIR = os.path.join(_PKG_DIR, "logs", "sessions")
@@ -355,6 +357,7 @@ class HardwareTelemetry:
             "config": self.config,
             "knobs": self.knobs,
             "knobs_pinned": getattr(self, "knobs_pinned", None),
+            "build_id": BUILD_ID,
             "act_ticks": self.act.stats(),
             "reversal_ticks": self.reversal.stats(),
             "frames": {
