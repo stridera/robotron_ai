@@ -21,7 +21,7 @@ The operator's own opening for the grunt waves was built and lost in the lab in 
 
 **Build.** `main` fcb8ebc (c61e0d3 plus four merged lab branches: start-wave tooling, grunt-opening knobs, missile knobs with the tick-scale fixes, spare-a-grunt v2) plus
 the `lab/grunt-orbit` branch (orbit phase and wall escape knobs, hulk-lane trace field, `orbit_report.py`) and `4d57a28` (console knob-state resets, `BUILD_ID`), merged at a49d7d6.
-**Not pushed to main yet** (awaiting Strider's go-ahead). Build id `r24-20261207`: the console prints `[cli] build: r24-20261207` under `knobs pinned:` and writes `build_id` to `report.json`.
+**On `main` since 2026-12-09.** Build id `r24-20261207`: the console prints `[cli] build: r24-20261207` under `knobs pinned:` and writes `build_id` to `report.json`.
 383 tests pass (`~/robotron_box/.venv/bin/python -m unittest discover -s robotron_ai/tests -t .`, run from the parent of a directory named `robotron_ai`; the lab venv lacks cv2 and shows 6 false failures in `test_trace`);
 `tests/test_behaviour_knobs.py` is unchanged and the knobs-off identity was re-proved on 893 start-wave episodes. The knob registry (90 knobs after Dec 3-4) gained the orbit and wall-escape knobs.
 
