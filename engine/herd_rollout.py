@@ -44,6 +44,7 @@ ROLL_W_RISK = float(os.environ.get("FSM_ROLLOUT_W_RISK", "1.5"))
 ROLL_W_DEN = float(os.environ.get("FSM_ROLLOUT_W_DEN", "0.25"))
 ROLL_W_KILL = float(os.environ.get("FSM_ROLLOUT_W_KILL", "0.4"))
 ROLL_W_TURN = float(os.environ.get("FSM_ROLLOUT_W_TURN", "0.15"))
+ROLL_WORST = float(os.environ.get("FSM_ROLLOUT_WORST", "0"))        # cost of a contact in the FIRST macro-move if every grunt steps on every tick (worst case); 0 = off
 ROLL_AGE = int(os.environ.get("FSM_ROLLOUT_AGE", "0"))            # 0 = the rollout plays on; N = it hands the wave to the circuit-only logic (FSM_WALLC_RUN=0 behaviour) after N ticks
 ROLL_STICK = float(os.environ.get("FSM_ROLLOUT_STICK", "0"))        # extra cost per compass step the FIRST macro-move turns from the last executed heading
 ROLL_W_CORNER = float(os.environ.get("FSM_ROLLOUT_W_CORNER", "2.0"))
@@ -188,6 +189,18 @@ class HerdRollout:
             plx = px_[ci]
             ply = py_[ci]
             col = np.zeros(c, bool)
+            colw = np.zeros(c, bool)
+            if ROLL_WORST and lvl == 0:
+                wx, wy = cx_.copy(), cy_.copy()
+                qx, qy = plx, ply
+                for m in range(M):
+                    qx = np.clip(qx + DX[ch], PX_MIN, PX_MAX)
+                    qy = np.clip(qy + DY[ch], PY_MIN, PY_MAX)
+                    ddx = qx[:, None] - wx
+                    ddy = qy[:, None] - wy
+                    colw |= ((np.abs(ddx) < RC) & (np.abs(ddy) < RC) & ac).any(1)
+                    wx += sxs * np.sign(ddx) * (np.abs(ddx) > hm.DEAD_X)
+                    wy += sys_ * np.sign(ddy) * (np.abs(ddy) > hm.DEAD_Y)
             for m in range(M):
                 plx = np.clip(plx + DX[ch], PX_MIN, PX_MAX)
                 ply = np.clip(ply + DY[ch], PY_MIN, PY_MAX)
@@ -231,6 +244,8 @@ class HerdRollout:
                          + ROLL_W_TURN * turn
                          - ROLL_W_KILL * kills)
             step_cost = step_cost + np.where(col, BIG * (D - lvl), 0.0)
+            if ROLL_WORST and lvl == 0:
+                step_cost = step_cost + ROLL_WORST * colw
             ncost = cost[ci] + step_cost
             if lvl == 0:
                 nfirst = np.stack((ch + 1, np.where(fl_has, fl + 1, 0)), axis=1).astype(np.int8)
