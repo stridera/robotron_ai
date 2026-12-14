@@ -44,6 +44,7 @@ ROLL_W_RISK = float(os.environ.get("FSM_ROLLOUT_W_RISK", "1.5"))
 ROLL_W_DEN = float(os.environ.get("FSM_ROLLOUT_W_DEN", "0.25"))
 ROLL_W_KILL = float(os.environ.get("FSM_ROLLOUT_W_KILL", "0.4"))
 ROLL_W_TURN = float(os.environ.get("FSM_ROLLOUT_W_TURN", "0.15"))
+ROLL_AGE = int(os.environ.get("FSM_ROLLOUT_AGE", "0"))            # 0 = the rollout plays on; N = it hands the wave to the circuit-only logic (FSM_WALLC_RUN=0 behaviour) after N ticks
 ROLL_STICK = float(os.environ.get("FSM_ROLLOUT_STICK", "0"))        # extra cost per compass step the FIRST macro-move turns from the last executed heading
 ROLL_W_CORNER = float(os.environ.get("FSM_ROLLOUT_W_CORNER", "2.0"))
 ROLL_PSCALE = float(os.environ.get("FSM_ROLLOUT_PSCALE", "1.0"))

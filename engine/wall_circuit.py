@@ -185,7 +185,13 @@ class WallCircuit:
             return mv, fr, False
         self.lo = 0
         self.t_wave += 1
-        if self.phase == 0 and not WALLC_RUN:
+        # RUN=0 behaviour (circuit only, escape left to the stock FSM / swarm evade): always with RUN=0, and with RUN=2 once
+        # FSM_ROLLOUT_AGE ticks of the wave have passed (the rollout only plays the static opening)
+        run0 = (not WALLC_RUN) or (WALLC_RUN == 2 and hro.ROLL_AGE > 0 and self.t_wave - self.age0 > hro.ROLL_AGE)
+        if run0 and self.phase == 1:
+            self.phase = 0
+            self._count("roll_done")
+        if self.phase == 0 and run0:
             w, dw = nearest_wall(px, py)
             if dw > WALLC_AT or go.max_gap(px, py, grunts) < WALLC_GAP:
                 self._count("wait_ticks")
@@ -212,11 +218,11 @@ class WallCircuit:
             self.phase, self.age = 2, 0
             self._begin_circuit(px, py, grunts, w)
             self._count("arrivals" if dw <= WALLC_AT else "a_timeouts")
-        if self.phase == 2 and WALLC_RUN == 2:
+        if self.phase == 2 and WALLC_RUN == 2 and not run0:
             if dw > 120.0 or go.max_gap(px, py, grunts) < WALLC_GAP_KEEP:
                 self.phase, self.age = 1, 0                      # lost the wall / enclosed again: the rollout takes over
                 self._count("lost_wall" if dw > 120.0 else "yield_ticks")
-        if self.phase == 2 and not WALLC_RUN:
+        if self.phase == 2 and run0:
             if dw > 120.0:
                 self.phase = 0                                   # lost the wall: wait for the escape to bring us back
                 self._count("lost_wall")

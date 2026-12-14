@@ -19,7 +19,7 @@ from .test_wall_circuit import _off, ring
 
 
 def _ro_off():
-    hr.configure(ROLL_M=3, ROLL_D=8, ROLL_B=8, ROLL_FIRE=1, ROLL_VETO=0, ROLL_TIME=0, ROLL_PSCALE=1.0)
+    hr.configure(ROLL_M=3, ROLL_D=8, ROLL_B=8, ROLL_FIRE=1, ROLL_VETO=0, ROLL_TIME=0, ROLL_PSCALE=1.0, ROLL_AGE=0)
 
 
 class HerdModelTest(unittest.TestCase):
@@ -174,6 +174,21 @@ class RolloutTest(unittest.TestCase):
         bo.reset(new_wave=True)
         self.assertEqual(bo.wc.ro.t, 0)
         self.assertEqual(bo.wc.ro.last_h, 0)
+
+    def test_rollout_age_hands_back_to_the_circuit_only_logic(self):
+        wc.configure(WALLC=1, WALLC_RUN=2)
+        hr.configure(ROLL_AGE=10)
+        try:
+            bo = go.Breakout()
+            herd = ring(70, 120)
+            for _ in range(10):
+                bo.pre(332.0, 246.0, herd, 7, 4)
+            self.assertEqual(bo.mode, 4)
+            mv, fr = bo.pre(332.0, 246.0, herd, 7, 4)                      # tick 11: the rollout is done, the stock move stands
+            self.assertEqual((mv, fr, bo.mode), (7, 4, 0))
+            self.assertEqual(bo.stats.get("bo_wall_roll_done"), 1)
+        finally:
+            hr.configure(ROLL_AGE=0)
 
     def test_knobs_are_registered(self):
         for k in ("FSM_ROLLOUT_M", "FSM_ROLLOUT_D", "FSM_ROLLOUT_B", "FSM_ROLLOUT_FIRE", "FSM_ROLLOUT_VETO", "FSM_ROLLOUT_TIME"):
