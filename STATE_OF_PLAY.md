@@ -1,4 +1,4 @@
-# Robotron 2084 bot — state of play (updated 2026-12-07)
+# Robotron 2084 bot — state of play (updated 2026-12-13)
 
 A single-page orientation for anyone (or any fresh context) picking this up.
 Facts only; every number below comes from a logged run. The complete history of
@@ -7,11 +7,81 @@ every attempt since March 2026, written for non-engineers, is
 depends on Claude's project-memory notes (their content is folded into the two
 docs; see section 8).
 
-## 00. 2026-12-07: where things stand after round 24
+## 00. 2026-12-13: where things stand after round 25
 
-This section is current; sections 0a and below are dated history and keep their dates. The experiment-by-experiment record of
-the last two rounds is in [WHAT_WE_TRIED.md](WHAT_WE_TRIED.md), "The Dec 3-4 round" and "The Dec 7 round"; the operator's instructions are in
-the round 23 notes and the round 24 notes.
+This section is current; sections 00a and below are dated history and keep their dates (00a is the Dec 7 version of this section; its tables of closed ideas and the lab capabilities are still accurate and are not repeated here).
+The experiment-by-experiment record of the last three rounds is in [WHAT_WE_TRIED.md](WHAT_WE_TRIED.md), "The Dec 3-4 round", "The Dec 7 round" and "The Dec 13 round"; the operator's instructions are in
+the round 23 notes, the round 24 notes and the round 25 notes.
+
+**Status.** The typical console game has not moved: median wave 39 over the 100 earlier base games and 40 in the `base5` session; mean 41.7 over those 100 games. What changed is the top end. Three of the 60 games played Dec 10-13
+(all without `--visualize`) reached wave 80 or more, against one of the 160 before (Fisher p = 0.06), and one `base5` game very probably went past wave 100 (W104, about 90% sure, no picture; below). Whether this is luck, `--visualize` off or the rig's state
+cannot be separated with this data; the knobs and the build are ruled out as the cause because the no-knob session did as well. Swarm evasion was tested properly on the console this round and is closed (net zero). The hardware latency budget is spent (rounds 15-20, below).
+Since November every planner or targeting knob screened in the MAME lab has lost or tied.
+
+**Build.** `r25-20261213` (`d64ee0d` and `a19117c`, on branch `t3/process-new-run-data`; as of this writing not yet merged to `main`, which is at `c626065` with build `r24-20261207`): the console prints `[cli] build: r25-20261213` under `knobs pinned:` and writes `build_id` to `report.json`.
+Changes against r24: the wave reader and bookkeeper only (below), the safety-net logging, and the `deep/` proof frames. No change under `engine/` or in `brain.py`; the golden-hash test is untouched; 414 unit tests pass
+(`~/robotron_box/.venv/bin/python -m unittest discover -s robotron_ai/tests -t .`, run from the parent of a directory named `robotron_ai`). The sessions of this round ran on `r24-20261207` (from `C:\robotronai26`).
+
+**Console results (the operator's rig, Magewell low-latency capture, direct-wired pad; build c61e0d3 for the base sessions, fcb8ebc for Dec 4-7, r24-20261207 for Dec 10-13).**
+
+| batch | games | mean wave | median | best |
+|---|---|---|---|---|
+| base, all current defaults (Nov 12 .. Nov 28) | 100 | 41.7 | 39 | 80 |
+| `tickfix`, Dec 4 + Dec 6 (closed, section 00a) | 40 | 37.1 | | 79 |
+| `swarm`, Dec 7 (latch bug, section 00a) | 20 | 33.1 | | 72 |
+| `swarm2`, Dec 10 (`FSM_SWARM_EVADE=4 _R=150 _MODE=1 _H=8 _WAVE_NG=50`) | 20 | 48.3 | 43.5 | 89 (also an 88) |
+| `swarm2`, Dec 12 | 20 | 41.1 | 39.5 | 60 |
+| `swarm2`, pooled | 40 | 44.7 | | 89 |
+| `base5`, Dec 13, no knobs | 20 | 46.1 (45.8 as logged) | 40 | 104 (logged 99) |
+
+`base5` final waves as logged: 28 29 34 35 36 37 38 39 40 40 40 41 43 45 50 55 59 60 67 and 99 (the wave-104 game). All three Dec 10-13 sessions: knobs and build line confirmed in the console text and `report.json`, no warnings.
+Differences in mean wave, game bootstrap, as logged: `base5` - base +4.0 [-2.7, +12.0] (p = 0.22); `swarm2` - base +3.0 [-2.3, +8.7] (p = 0.24); `swarm2` - `base5` -1.0 [-9.6, +7.1] (p = 0.82); all 60 no-visualize games - base +3.3 [-1.3, +8.0] (p = 0.15).
+Reaching wave 40: 57% against 41% (+16 points [0, +32], p = 0.07). Games reaching wave 80+: 3 of 60 against 1 of 160 (Fisher p = 0.06). **Conclusion: no established change in the typical game; a fatter tail that may be luck.**
+Console comparisons are judged on the mean wave and on mechanism counts, not on NET (the Dec 7 correction, section 00a).
+Data arrives through Box (`robotron-box-pull`, files land in `~/robotron_box/`; Strider triggers pulls, there is no timer).
+
+**The wave-104 game (`base5` game id `1a2707c22c3`).** The logged wave held 99 for about 175 s (140,325 points, about 12 deaths in that row). Counting wave starts from the trace independently of the HUD (at least 17 ticks with 0-2 enemy boxes, then a full new set; the family reset as a second signal;
+validated on waves 90-99 of the same game, where it finds exactly 10 starts) gives five more waves after 99, matching the ROM cycle in order: 100 brain wave (26 brains, 29 family), 101 ordinary, 102 tank/hulk wave, 103 ordinary, 104 tank/hulk wave.
+Scores at wave starts: 99 at 2,570,025; 100 at 2,592,050; 101 at 2,646,225; 102 at 2,657,525; 103 at 2,677,300; 104 at 2,693,900; game over at 2,710,350, 2311 s into the game. Confidence about 90%. There is no image proof (the 120-death picture cap was spent by game 19;
+the one frame saved in the stretch, `wave_fail_2.png` at true wave 103, shows a single half-drawn glyph). No other game of 220 shows unaccounted wave starts. This is the first console game past wave 100: knobs off, `--visualize` off.
+- **Cause (probable).** The Xbox 360 display appears to show the wave number modulo 100: in a public Xbox 360 run to wave 100 the number is two glyphs wide through wave 99 and one glyph wide after, never three, and all six `wave_fail` frames show one glyph in the ones cell.
+  Not conclusive (no readable "0" seen). The old reader dropped a 0 and the forward-only bookkeeper ignored the small values 1-4 as backward.
+- **Fix (`d64ee0d`, `a19117c`, `BUILD_ID` `r25-20261213`).** (1) The reader no longer returns a truncated prefix when a glyph is below threshold (returns `None`). (2) The ink threshold comes from the digit area (x < 605), not the whole strip, which the bright WAVE label dominated:
+  over all 79,796 saved console frames with a known wave, 89 reads changed, 87 to the true value, 0 away from it, 2 other (half-drawn intro frames: one 1 to None, one None to 7 on a wave-9 frame); score and lives reads unchanged.
+  (3) A wrap-aware bookkeeper: from an accepted wave % 100 of 95 or more, six agreeing reads of 0-5 count as a wrap into the next hundred and later small reads are offset; true three-digit reads are still accepted directly; a "1" after a wrap counts as a new game only if the score is under 10,000;
+  console line `[hud] wave counter wrapped: showing R, counting W`. (4) Safety net: rejected reads counted, `[hud] REJECTED wave read` (rate-limited), raw reads in `hud_waves_raw.jsonl` when the accepted wave is 90+ or a read is rejected.
+  (5) Proof frames in `<session>/deep/`: 2.5 s into each accepted wave of 90+, the first accepted wave of 100+, and the final and game-over frames of games reaching 80; at most 400 per session; `deep_frames` in `report.json` (README, session folder).
+  **The three-digit and wrap behaviour is NOT yet verified on capture-card pixels;** the next deep console game will settle it.
+
+**Swarm evasion on the console: closed, net zero, stays default off.** The latch fix (`4d57a28`) worked: replaying the logged frames with console resets, the latch was set on 0 of 440,760 ordinary and brain-wave ticks; evasion acted on 47-52% of digit-9 ticks;
+no wave above 40 opens the gate wrongly; rescues on ordinary waves 11-40 are back to 4.28 against 4.32 for base. The pre-declared test on digit-9 waves (11+), `swarm2` (127 waves) against base (290), per wave:
+deaths -0.12 [-0.30, +0.07]; grunt deaths -0.32 [-0.48, -0.14]; points -2,817 [-4,214, -1,390]; rescues -1.18 [-1.55, -0.78]; net men +0.00 [-0.19, +0.20]. Against `base5`: deaths +0.02, rescues -1.74, net men -0.22 [-0.62, +0.22].
+Saved grunt deaths are paid back in rescues, as in the lab.
+
+**Rig.** The fast-capture state (decision tick about 61 ms against 57 ms) is not caused by `--visualize`: the Dec 7 session, with visualize on, was already in it, and `swarm2` of Dec 12 stepped in and out of it within the session. The operator reports no updates, settings or hardware changes.
+The planner's tick scale k is a snapshot with a sticky deadband: on Dec 12 `k_applied` was 0.919 while the true tick median gave about 0.87 (the planner about 5% off all session). Not fixed; the tick-fix result (section 00a) says play is insensitive at that size.
+
+**Video study: what strong players do on a grunt wave (new capability).** The earlier request for a `--simulate --tag human` session was based on a wrong assumption and is withdrawn.
+Expert sources (web guides and the ROM): go to a wall, run straight orthogonal lines, circle the playfield to bunch the grunts, fire back at the pack. ROM: grunts step 4 px in x and y at once (about 1.41x faster diagonally); step delay x0.875 per grunt killed (the herd is at top speed after about 8-10 kills);
+at most 4 player shots; the fire direction must be held for 2 polls.
+- **The repo's detector reads clean gameplay video** at 720p or better when mapped to the console layout: grunt counts at wave start 60 / 69 / 76 / 80 against the true 60 / 70 / 75 / 80; the player is found on 79-92% of ticks. One filter was needed: drop Player boxes outside the arena (the HUD digit is sometimes boxed as a Player).
+  It cannot read phone or camera recordings of a screen or 320x240 footage; 480p needs manual help. Tools and outputs: `~/robotron_box/video_study/` (`scripts/`, `out/table_main.md`).
+- **19 grunt-wave openings by strong players measured (16 on waves 19+), against the bot:** on a wall at 5 s 80-100% against 52%; ticks within 50 px of a wall 36-52% against 9%; net displacement in the first 3 s about 190 px against 90; distance to the grunt centroid at 5 s about 250 px against 166;
+  angular travel after 5 s about 165 deg against 93; kills per second 5-6 against 7.9; fire-direction changes about 5 per second (inferred) against 16.5 commanded; lost a man within 10 s 0% (clean video, probably a highlights reel) / 44% against 79%.
+  Humans do NOT head for the emptiest sector (29-38% of headings against 25% by chance). Caveats: small n, one source probably curated, deaths inferred.
+
+**In progress (not a result).** Lab arm "wall circuit" on branch `lab/grunt-wall`, built from the video measurements; results to `~/Code/robotron_data/mamelab/results/dec13/gruntwall/`.
+
+**Next console test (the round 25 notes).** Plain sessions: no knobs, no `--visualize`, tag `base6`, build `r25-20261213` (check the `[cli] build:` line), extracted into a fresh `C:\robotronai27`; two sessions requested, more welcome. Aims: a documented game past wave 100
+(`deep/` frames, the `[hud] wave counter wrapped` line if the screen goes back to 0) and whether the deeper tail repeats or was luck. The `human` session is withdrawn.
+
+**Closed since Dec 7.** Swarm evasion on the console (above). The `--simulate --tag human` recording (withdrawn). The tick fix, the operator's wall-escape/orbit opening and the hulk no-fire knob stay closed as in section 00a.
+**Open ideas, not tried.** (1) A grunt-wave opening built from the video measurements (in progress in the lab). (2) Grunt deaths on the deep brain waves (grunts are 12-29% of deaths on W25-W40 in the lab; the missile knobs did not address them).
+(3) Why the tail got fatter (luck, `--visualize` off, rig state): only more plain sessions can say.
+
+## 00a. 2026-12-07: where things stood after round 24 (dated history)
+
+This is the Dec 7 version of section 00. The Dec 3-4 and Dec 7 rounds are recorded here; where it names the next console test, that test was run Dec 10-13 (section 00).
 
 **Status.** The console sits at a mean wave of about 41.7 (100 base games, record W80), deaths per wave 1.068, NET -0.056 (it buys about one life a wave and loses
 slightly more than one). The hardware latency budget is spent (rounds 15-20, below). Since November every planner or targeting knob screened
@@ -638,7 +708,7 @@ development happens on two test beds:
   numbers in waves 5-25. 144 games in 16 min. Its natural late band (W25+) does NOT
   resemble Xenia's and must not be used for late-game questions. Since 2026-12-03 the
   MAME lab can start a one-wave episode at any wave (`--start-wave`); those episodes are
-  compared with the console's per-wave deaths (section 00), not with Xenia.
+  compared with the console's per-wave deaths (section 00a), not with Xenia.
 
 ## 2. Architecture (production package `robotron_ai/`)
 
@@ -948,7 +1018,7 @@ VSEARCH_WALL_LEAST_BAD (-0.025). Nov 26: FSM_FIRE_FALLBACK_AIM 1/2 (-0.010/-0.00
 FSM_ENF_HUNT 90/140 (-0.032/-0.039), FSM_SPHEROID_FIRE_R 300/450 (-0.028/-0.023), FSM_SAVE_GRUNT 1/2
 (-0.016/-0.028; with FSM_SAVE_MAX_S=6 -0.015; with FSM_SAVE_EXTRA=99 -0.024/-0.037). FSM_SAVE_GRUNT's cap
 (FSM_SAVE_MAX_S, default 12) now counts game ticks, not wall time. The rebuilt spare-a-grunt (FSM_SPARE_GRUNT, Dec 3) also lost
-(NET -0.014 to -0.040); the Dec 3-4 knobs (grunt-opening, missile, spare-a-grunt v2) are listed in section 00. Still ON in vision: FSM_FIRE_SKIP_RECEDING=1
+(NET -0.014 to -0.040); the Dec 3-4 knobs (grunt-opening, missile, spare-a-grunt v2) are listed in section 00a. Still ON in vision: FSM_FIRE_SKIP_RECEDING=1
 and FSM_FIRE_FALLBACK_REACH=250 (2026-11, see CONSOLE_HANDOFF.md section 4).
 
 **Previously listed as "unverified" — all resolved from the campaign notes on
