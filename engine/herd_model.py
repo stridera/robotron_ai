@@ -58,13 +58,17 @@ def step(g, pl, p):
     return np.stack((np.clip(nx, LO[0], HI[0]), np.clip(ny, LO[1], HI[1])), axis=-1)
 
 
-def predict(g0, path, age0=0, p_ss=P_SS):
+def predict(g0, path, age0=0, p_ss=P_SS, kills=None):
     """Predicted grunt positions after each tick of `path`. g0: (N,2); path: (T,2) player positions the grunts chase
-    on ticks 1..T. Returns (T, N, 2)."""
+    on ticks 1..T. Returns (T, N, 2). With `kills` (T,) (grunts killed so far at each tick) the move probability follows
+    the kill speed-up (p_kills; static for the first STATIC_TICKS ticks) instead of the wave-age ramp."""
     g = np.asarray(g0, dtype=np.float32)
     path = np.asarray(path, dtype=np.float32)
     out = np.empty((len(path),) + g.shape, dtype=np.float32)
-    ps = p_at(age0 + np.arange(len(path)), p_ss)
+    if kills is not None:
+        ps = p_kills(kills, p_ss) * ((age0 + 1 + np.arange(len(path))) > STATIC_TICKS)
+    else:
+        ps = p_at(age0 + np.arange(len(path)), p_ss)
     for t in range(len(path)):
         g = step(g, path[t][None, :], ps[t])
         out[t] = g

@@ -74,6 +74,7 @@ def main():
     ap.add_argument("--hz", type=int, nargs="+", default=[10, 20, 30, 40])
     ap.add_argument("--starts", type=int, nargs="+", default=[0, 10, 20, 30, 45, 60, 90])
     ap.add_argument("--no-online-p", action="store_true")
+    ap.add_argument("--kp", action="store_true", help="move probability by grunts killed so far (observed along the path) instead of the wave age")
     ap.add_argument("--rcol", type=float, default=R_COL)
     a = ap.parse_args()
     err = {}      # (s, h) -> list of per-grunt errors (model)
@@ -95,6 +96,7 @@ def main():
                 trk.update(g)
                 ps.append(trk.p_steady())
             path = np.array([t[2] for t in tr], np.float32)
+            nk = np.array([len(tr[0][0]) - len(t[0]) for t in tr], np.float32)
             for s in a.starts:
                 if s >= len(tr):
                     continue
@@ -105,7 +107,8 @@ def main():
                 for h in a.hz:
                     if s + h >= len(tr):
                         continue
-                    pred = hm.predict(g0, path[s + 1: s + h + 1], age0=s, p_ss=pss)[-1]
+                    kl = (nk[s + 1: s + h + 1] if a.kp else None)
+                    pred = hm.predict(g0, path[s + 1: s + h + 1], age0=s, p_ss=pss, kills=kl)[-1]
                     g1, id1, plh = tr[s + h]
                     pos1 = {int(i): k for k, i in enumerate(id1)}
                     sel = [(k, pos1[int(i)]) for k, i in enumerate(id0) if int(i) in pos1]
