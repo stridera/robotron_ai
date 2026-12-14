@@ -689,7 +689,7 @@ class ChampionBrain:
                 fr = mv
                 if dg:
                     self._dg_lane("movefb", px, py, fr, protected)
-        if go.BREAKOUT or go.SWARM_EVADE or go.ORBIT:     # grunt-opening knobs (engine/grunt_open.py)
+        if go.BREAKOUT or go.SWARM_EVADE or go.ORBIT or go.wcm.WALLC:     # grunt-opening knobs (engine/grunt_open.py)
             mv, fr = self.breakout.pre(px, py, others, mv, fr)
         if dg:      # clearance_search, split into its two fire stages (same calls, same result)
             mv, fr1 = cp._clearance_search_impl(sprites, mv, fr)
@@ -704,16 +704,25 @@ class ChampionBrain:
             self._dg_lane("final", px, py, fr, protected)
         else:
             keep = go.BREAKOUT_FIRE >= 2 and self.breakout.mode == 1      # wall escape: the lane aim survives the planner
+            if go.wcm.WALLC_KEEPFIRE and self.breakout.mode in (4, 5) and self.breakout.wc.fire_set:
+                keep = True                                                # wall circuit: held fire survives the planner
             f0 = fr
-            mv, fr = clearance_search(sprites, mv, fr, keep_fire=keep)
-            if self.breakout.mode in (1, 3) and fr != f0:                  # lab counter: the planner moved the fire aim
+            if mv == 0 and self.breakout.mode == 5:
+                # wall circuit stands still: the planner is asked about the heading it would have run; it must agree
+                # (a safe heading = nothing forces a dodge), otherwise its dodge move replaces the stand
+                along = self.breakout.wc.along
+                mv_c, fr = clearance_search(sprites, along, fr, keep_fire=keep)
+                mv = 0 if mv_c == along else mv_c
+            else:
+                mv, fr = clearance_search(sprites, mv, fr, keep_fire=keep)
+            if self.breakout.mode in (1, 3, 4, 5) and fr != f0:                  # lab counter: the planner moved the fire aim
                 self.save_stats["bo_fire_changed_m%d" % self.breakout.mode] = self.save_stats.get("bo_fire_changed_m%d" % self.breakout.mode, 0) + 1
             if keep:
                 for k_, v_ in cp.FIRE_CHANGES.items():                      # kept aims the planner would have changed
                     if v_:
                         self.save_stats["bo_fire_kept_" + k_] = self.save_stats.get("bo_fire_kept_" + k_, 0) + v_
                     cp.FIRE_CHANGES[k_] = 0
-        if go.BREAKOUT or go.ORBIT:
+        if go.BREAKOUT or go.ORBIT or go.wcm.WALLC:
             mv = self.breakout.post(mv)
         if save != 2 and mk.active():
             mv, fr = self._missile_knobs(sprites, px, py, mv, fr)

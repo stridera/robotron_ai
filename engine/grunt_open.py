@@ -311,6 +311,8 @@ class Breakout:
         self.wave_max = 0      # latched: most grunts seen at once this wave (survives reset(new_wave=False))
         self.orb_done = False
         self.orb_seen = False
+        self.cmd = 0           # the move the wall circuit asked for on the last tick (post() counts planner overrides)
+        self.wc = wcm.WallCircuit(self.stats)      # FSM_WALLC state (engine/wall_circuit.py); cleared by reset() below
         self.reset()
 
     def reset(self, new_wave=True):
@@ -332,6 +334,8 @@ class Breakout:
         self.orb_h = 0         # heading the orbit chose on the last tick
         self.orb_done = self.orb_done if not new_wave else False   # handed back this wave (survives a death in the wave)
         self.orb_seen = self.orb_seen if not new_wave else False   # an orbit started this wave
+        self.wc.reset(new_wave)                        # FSM_WALLC phase / direction / hand-back latch
+        self.cmd = 0
 
     def swarm_wave(self, n_all, ng=None):
         """Update the per-wave grunt latch with this tick's grunt count; True when the wave is a swarm wave."""
@@ -364,6 +368,13 @@ class Breakout:
                     fr = self.h0
                 self.mode = 1
                 return self.h0, fr
+        if wcm.WALLC:
+            ok = self.swarm_wave(len(grunts), wcm.WALLC_WAVE_NG)
+            mv2, fr2, acted = self.wc.step(px, py, others, grunts, hulks, mv, fr, ok)
+            if acted:
+                self.mode = 4 if self.wc.phase == 1 else 5
+                self.cmd = mv2
+                return mv2, fr2
         if ORBIT > 0:
             res = self._orbit(px, py, grunts, hulks, mv)
             if res is not None:
@@ -455,11 +466,15 @@ class Breakout:
 
     def death(self):
         """Lab counter (never read by a decision): where the last decision was when the player died."""
-        if not (ORBIT or BREAKOUT_WALL):
+        if not (ORBIT or BREAKOUT_WALL or wcm.WALLC):
             return
         if self.mode == 3:
             self._count("death_orbit")
-        elif self.orb_done:
+        elif self.mode == 4:
+            self._count("death_wall_run")
+        elif self.mode == 5:
+            self._count("death_wall_circuit")
+        elif self.orb_done or self.wc.done:
             self._count("death_after_handback")
         elif self.mode == 1:
             self._count("death_breakout")
@@ -478,6 +493,8 @@ class Breakout:
             return self.h0
         if self.mode == 3 and mv != self.orb_h:
             self._count("orbit_planner_override")          # the planner judged the tangential move unsafe and won
+        if self.mode in (4, 5) and mv != self.cmd:
+            self._count("wall_override_" + ("a" if self.mode == 4 else "b"))    # the planner vetoed the wall circuit's move
         return mv
 
 
@@ -488,3 +505,6 @@ def configure(**kw):
         if k not in g or not k.isupper():
             raise KeyError(k)
         g[k] = type(g[k])(v)
+
+
+from . import wall_circuit as wcm      # noqa: E402  (FSM_WALLC; imported last: wall_circuit imports this module)
