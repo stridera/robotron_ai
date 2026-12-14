@@ -52,7 +52,8 @@ ROLL_STICK = float(os.environ.get("FSM_ROLLOUT_STICK", "0"))        # extra cost
 ROLL_W_CORNER = float(os.environ.get("FSM_ROLLOUT_W_CORNER", "2.0"))
 ROLL_PSCALE = float(os.environ.get("FSM_ROLLOUT_PSCALE", "1.0"))
 ROLL_FIRE = int(os.environ.get("FSM_ROLLOUT_FIRE", "1"))      # 0 stock fire, 1 planned fire (kept against FIRE_ALT), 2 kept against everything
-ROLL_VETO = int(os.environ.get("FSM_ROLLOUT_VETO", "0"))      # 0 the clearance planner sees everything, 1 it does not see grunts
+ROLL_VETO = int(os.environ.get("FSM_ROLLOUT_VETO", "0"))      # 0 the clearance planner sees everything, 1 it does not see grunts, 2 it does not see them during the first FSM_ROLLOUT_VETO_AGE ticks of the wave
+ROLL_VETO_AGE = int(os.environ.get("FSM_ROLLOUT_VETO_AGE", "20"))
 ROLL_TIME = int(os.environ.get("FSM_ROLLOUT_TIME", "0"))      # 1: record the decision wall time (lab only)
 
 PX_MIN, PX_MAX, PY_MIN, PY_MAX = 10.0, 655.0, 10.0, 482.0

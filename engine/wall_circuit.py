@@ -159,6 +159,7 @@ class WallCircuit:
         self.since_pick = 0       # ticks since the run's heading was last chosen (RUNMODE=1)
         self.fo = 0               # held fire octant
         self.fage = 99
+        self.blind = False        # rollout run: the clearance planner does not see grunts this tick (brain.py)
         self.keep = 0             # rollout run: the fire it set survives FIRE_ALT (2) / everything (1) in the brain
         self.age0 = self.t_wave if not new_wave else 0      # t_wave when this life's herd (re)started
         self.ro.reset(new_wave)
@@ -173,6 +174,7 @@ class WallCircuit:
         self.pause = False
         self.fire_set = False
         self.keep = 0
+        self.blind = False
         n = len(grunts)
         if self.done or not wave_ok:
             return mv, fr, False
@@ -231,7 +233,9 @@ class WallCircuit:
                 self._count("yield_ticks")                       # enclosed again: the escape takes this tick
                 return mv, fr, False
         if self.phase == 1 and WALLC_RUN >= 2:
-            h, f = self.ro.plan(px, py, grunts, hulks, others, self.t_wave - self.age0, side=bool(WALLC_SIDE))
+            age = self.t_wave - self.age0
+            h, f = self.ro.plan(px, py, grunts, hulks, others, age, side=bool(WALLC_SIDE))
+            self.blind = hro.ROLL_VETO == 1 or (hro.ROLL_VETO == 2 and age <= hro.ROLL_VETO_AGE)
             self._count("a_ticks")
             if hro.ROLL_FIRE and f:
                 fr = f

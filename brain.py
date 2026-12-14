@@ -709,7 +709,7 @@ class ChampionBrain:
             if self.breakout.mode == 4 and self.breakout.wc.keep and self.breakout.wc.fire_set:
                 keep = 2 if self.breakout.wc.keep == 2 else True           # rollout run: the planned fire survives the planner
             sp_cp = sprites
-            if go.wcm.WALLC and go.wcm.WALLC_RUN >= 2 and go.wcm.hro.ROLL_VETO and self.breakout.mode == 4:
+            if self.breakout.mode == 4 and self.breakout.wc.blind:
                 sp_cp = [s_ for s_ in sprites if s_[2] != "Grunt"]         # rollout run: the herd is the rollout's business
             f0 = fr
             if mv == 0 and self.breakout.mode == 5:
