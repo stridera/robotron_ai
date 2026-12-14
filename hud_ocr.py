@@ -53,6 +53,9 @@ LIVES_WINDOW_PX = 200
 # after the last digit. Anything closer than this that fails to match is a
 # digit of the number, so the whole read is void (see _read_number).
 WAVE_DIGIT_GAP = 12
+# Frame x where the "WAVE" label starts (615) less a margin: columns left of
+# this hold the number, whose brightness alone sets the wave line's ink gate.
+WAVE_LABEL_X = 605
 
 
 # THE COLOR SCHEME CYCLES EVERY WAVE — HUD text included (white, cream, pale
@@ -63,15 +66,21 @@ WAVE_DIGIT_GAP = 12
 # invariant is BRIGHT ON BLACK, so the masks are color-agnostic brightness
 # masks; full-width separator rows (the arena border crossing a strip) are
 # suppressed because text rows never approach full-width ink.
-def _ink_mask(strip, thresh=None, row_kill=0.6):
+def _ink_mask(strip, thresh=None, row_kill=0.6, peak_cols=None):
     """Brightness mask with an ADAPTIVE threshold. Real-hardware capture
     chains deliver limited-range video (white ≈ 235, and dim wave-color
     schemes land lower still), so a fixed 160 gate can zero out entire waves
     that the emulator read fine. Scale the gate to the strip's actual signal
-    level; the floor keeps noise out on truly-empty strips (blacks ≈ 16)."""
+    level; the floor keeps noise out on truly-empty strips (blacks ≈ 16).
+
+    `peak_cols`: take the signal level from the first N columns only (wave
+    line: the number, not the label). The colour scheme gives the digits and
+    the "WAVE" label different colours, and a bright green label next to dim
+    blue digits put the 55% gate above the digits' strokes: a clean "40" read
+    as "1" (round 25, four deaths at wave 40)."""
     mx = strip.max(axis=2)
     if thresh is None:
-        peak = int(mx.max())
+        peak = int((mx if not peak_cols else mx[:, :peak_cols]).max())
         if peak < 110:
             return np.zeros(mx.shape, bool)      # nothing bright — no text
         thresh = max(100, int(peak * 0.55))
@@ -87,7 +96,7 @@ def _score_mask(strip):
 
 
 def _wave_mask(strip):
-    return _ink_mask(strip)
+    return _ink_mask(strip, peak_cols=WAVE_LABEL_X - WAVE_STRIP[2])
 
 
 def _color_mask(strip):
@@ -267,7 +276,8 @@ class HudReader:
             worst = min(worst, s)
         if not digits or len(digits) > max_digits:
             return None, 0.0, 0
-        if no_leading_zero and len(digits) > 1 and digits[0] == 0:
+        if no_leading_zero and len(digits) > 1 and digits[0] == 0 \
+                and any(digits):
             return None, 0.0, 0
         # The glyph COUNT is returned separately from the value: a fresh
         # game shows the score as "00", two glyphs for the number 0. Anyone
@@ -293,6 +303,7 @@ class HudReader:
             score, s_conf = None, 0.0
 
         w_mask = _wave_mask(w_strip)
+        wave_zero = False
         if self.wave_templates is not None:
             wave, w_conf, _ = self._read_number(
                 w_mask, max_digits=3, templates=self.wave_templates,
@@ -301,8 +312,11 @@ class HudReader:
             if wave == 0:
                 # There is no wave 0: this is a two-digit wave whose leading
                 # digit dropped out (a flash-dimmed '1' sliver leaves "10"
-                # reading as "0" — seen live in round-8 telemetry).
-                wave, w_conf = None, 0.0
+                # reading as "0" — seen live in round-8 telemetry). The zero
+                # is still reported as `wave_zero`: the console may show wave
+                # 100 as "0" (counter shown modulo 100), and only the
+                # bookkeeper, which knows it is at wave 95-99, can tell.
+                wave, w_conf, wave_zero = None, 0.0, True
         else:
             wave, w_conf = None, 0.0    # no wave font harvested — don't guess
 
@@ -353,7 +367,8 @@ class HudReader:
         wave_boxes = [(b[0] + wx0, b[2] + wx0)
                       for b in segment_glyphs(w_mask)[:8]]
         return dict(score=score, wave=wave, lives=lives,
-                    conf=min(s_conf, w_conf), wave_boxes=wave_boxes)
+                    conf=min(s_conf, w_conf), wave_boxes=wave_boxes,
+                    wave_zero=wave_zero)
 
 
 class VisionBookkeeper:
@@ -404,6 +419,13 @@ class VisionBookkeeper:
     # a game that goes deep leaves evidence even if the OCR cannot follow it.
     DEEP_WAVE = 90
     REJECT_PRINT_S = 30.0        # console line rate limit, rejected wave reads
+    # The console may show the wave modulo 100 after 99 (100 -> "0", 103 ->
+    # "3"). From wave 95 up a stable small read (0..5) is taken as a wrap,
+    # but only after this many agreeing reads: a false wrap would claim
+    # wave 100. Three-digit layouts are still accepted directly.
+    WRAP_AGREE = 6
+    WRAP_FROM = 95
+    WRAP_MAX_READ = 5
     RAW_LOG_S = 1.0              # raw log: repeat of one value at most this often
 
     def __init__(self, log_path=None, arm=None, on_event=None):
@@ -419,6 +441,8 @@ class VisionBookkeeper:
         self._rej_print_t = -1e9
         self._raw_last = (None, -1e9)
         self._deep100_game = None
+        self.offset = 0             # hundreds the console counter has wrapped past
+        self._wrap_pend = (None, 0)
         self.arm = arm or os.environ.get("ROBOTRON_ARM", "hardware")
         self.on_event = on_event or (lambda kind, **kw: None)
         self.game_id = f"{int(time.time() * 1000):x}"
@@ -478,35 +502,52 @@ class VisionBookkeeper:
                 pass
         self.on_event('wave_end', **rec)
 
-    def _wave_accepted(self, t):
+    def _wave_accepted(self, t, how='direct'):
         """A new wave number was just accepted: announce it (deep waves get
-        their own event, with a flag for the first >=100 of the game)."""
+        their own event, with a flag for the first >=100 of the game).
+        `how`: 'direct' (read as shown), 'offset' (small read + hundreds
+        offset after a wrap) or 'wrap' (the wrap itself)."""
         self.on_event('wave_start', game=self.game_id, wave=self.wave,
-                      score=self.score or 0, t=t)
+                      score=self.score or 0, t=t, how=how)
         if self.wave is not None and self.wave >= self.DEEP_WAVE:
+            self._raw_accept_log(t, how)
             first100 = self.wave >= 100 and self._deep100_game != self.game_id
             if first100:
                 self._deep100_game = self.game_id
             self.on_event('deep_wave', game=self.game_id, wave=self.wave,
-                          score=self.score or 0, t=t, first100=first100)
+                          score=self.score or 0, t=t, first100=first100,
+                          how=how)
+
+    def _raw_accept_log(self, t, how):
+        if not self.raw_log_path:
+            return
+        rec = {'t': round(t, 2), 'game': self.game_id, 'src': 'hud_raw',
+               'event': 'accepted', 'wave_acc': self.wave, 'how': how,
+               'offset': self.offset, 'score': self.score}
+        try:
+            os.makedirs(os.path.dirname(self.raw_log_path) or ".", exist_ok=True)
+            with open(self.raw_log_path, "a") as f:
+                f.write(json.dumps(rec) + "\n")
+        except OSError:
+            pass
 
     def _wave_acceptable(self, w):
         return self.wave is None or w == self.wave or \
             self.wave < w <= self.wave + 30
 
-    def _raw_wave_log(self, reading, t, rejected, streak):
+    def _raw_wave_log(self, reading, t, rejected, streak, raw=None, interp=None):
         """Raw (un-debounced) wave reads, deep waves and rejected reads only:
         the picture of what the OCR saw when the bookkeeper stayed silent."""
         if not self.raw_log_path:
             return
-        rw = reading.get('wave')
+        rw = raw if raw is not None else reading.get('wave')
         key = (rw, bool(rejected))
         if not streak and key == self._raw_last[0] \
                 and t - self._raw_last[1] < self.RAW_LOG_S:
             return
         self._raw_last = (key, t)
         rec = {'t': round(t, 2), 'game': self.game_id, 'src': 'hud_raw',
-               'wave_acc': self.wave, 'wave_raw': rw,
+               'wave_acc': self.wave, 'wave_raw': rw, 'wave_interp': interp,
                'score_raw': reading.get('score'),
                'conf': round(float(reading.get('conf') or 0.0), 3),
                'boxes': reading.get('wave_boxes'),
@@ -554,6 +595,8 @@ class VisionBookkeeper:
         self.max_wave, self.max_score = 1, 0
         self.game_over_fired = False
         self._last_wave_t = t
+        self.offset = 0
+        self._wrap_pend = (None, 0)
         self.on_event('new_game', game=self.game_id)
 
     def feed(self, reading, t=None, player_visible=None):
@@ -624,17 +667,56 @@ class VisionBookkeeper:
             self.max_score = max(self.max_score, self.score or 0)
 
         # ── wave (stable, +1 steps or restart) ──
-        rw = reading['wave']
-        rejected = (rw is not None and not self._wave_acceptable(rw))
+        raw = reading['wave']
+        if raw is None and reading.get('wave_zero'):
+            raw = 0                       # a bare "0": a wrap candidate only
+        rw, how = raw, 'direct'
+        wrap_cand = (raw is not None and raw <= self.WRAP_MAX_READ
+                     and self.wave is not None
+                     and self.wave % 100 >= self.WRAP_FROM)
+        if wrap_cand:
+            rw = None                     # handled by the wrap path below
+        elif raw == 0:
+            rw = None                     # no wave 0 outside a wrap
+        elif raw is not None and self.offset and raw < 100:
+            rw, how = self.offset + raw, 'offset'    # counter shown mod 100
+        rejected = (rw is not None and not self._wave_acceptable(rw)) \
+            or (raw == 0 and not wrap_cand)
+        wrapped = False
+        if raw is not None:
+            v, n = self._wrap_pend
+            if wrap_cand:
+                n = n + 1 if v == raw else 1
+                self._wrap_pend = (raw, n)
+                if n >= self.WRAP_AGREE:
+                    self._wrap_pend = (None, 0)
+                    wrapped = True
+                else:
+                    rejected = True      # unaccepted so far: count it
+            else:
+                self._wrap_pend = (None, 0)
         if rejected:
-            self.rejected_waves[rw] = self.rejected_waves.get(rw, 0) + 1
+            self.rejected_waves[raw] = self.rejected_waves.get(raw, 0) + 1
         w = self._stable('wave', rw)
         streak = False
-        if w is not None:
+        if wrapped:
+            newwave = (self.wave // 100 + 1) * 100 + raw
+            print(f"[hud] wave counter wrapped: showing {raw}, "
+                  f"counting {newwave}")
+            self._log_wave(self.wave, t)
+            self.offset = newwave - raw
+            self.wave = newwave
+            self.wave_deaths = 0
+            self.wave_score0 = self.score or 0
+            self._last_wave_t = t
+            self._pend.pop('wave', None)
+            self._wave_accepted(t, how='wrap')
+            self.max_wave = max(self.max_wave, self.wave)
+        elif w is not None:
             if self.wave is None:
                 self.wave = w
                 self.wave_score0 = self.score or 0
-                self._wave_accepted(t)
+                self._wave_accepted(t, how)
             elif self.wave < w <= self.wave + 30:
                 # Forward by 1: normal. Any bigger forward jump: we MISSED
                 # transitions — resync. Hardware round 1 proved +1-only
@@ -651,7 +733,7 @@ class VisionBookkeeper:
                 self.wave_deaths = 0
                 self.wave_score0 = self.score or 0
                 self._last_wave_t = t
-                self._wave_accepted(t)
+                self._wave_accepted(t, how)
             else:
                 # AGREE consecutive identical reads of a wave the window
                 # refuses (not above the accepted wave, or > +30). Round 25:
@@ -673,7 +755,8 @@ class VisionBookkeeper:
             self.max_wave = max(self.max_wave, self.wave or 0)
         if (self.wave is not None and self.wave >= self.DEEP_WAVE) \
                 or rejected or streak:
-            self._raw_wave_log(reading, t, rejected, streak)
+            self._raw_wave_log(reading, t, rejected, streak, raw=raw,
+                               interp=rw)
 
         # ── new game: sustained, contradiction-free evidence ──
         # A real fresh game shows wave 1 AND a small score for many seconds.
@@ -685,7 +768,11 @@ class VisionBookkeeper:
                              and reading['score'] >= 10000))
         if contradiction:
             self._ng = 0
-        elif reading['wave'] == 1:
+        elif reading['wave'] == 1 and (
+                self.offset == 0
+                or (reading['score'] is not None and reading['score'] < 10000)):
+            # (after a wrap a "1" is wave 101: only a small score makes it
+            # evidence of a new game)
             self._ng += 1
         # HUD-gap context: a real new game is always preceded by screens
         # with no valid HUD (game over / name entry / menus). No recent

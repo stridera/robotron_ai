@@ -117,6 +117,26 @@ class WaveReaderTest(unittest.TestCase):
         fr[Y0 - 1:Y0 + 13, CELLS[0] - 2:CELLS[0] + 8] = 0     # drop the '1'
         self.assertIsNone(READER.read(fr)['wave'])
 
+    def test_dim_digits_next_to_a_bright_label(self):
+        """Round 25: dim-blue digits beside a bright green label sat under the
+        55%-of-strip-peak gate and "40" read as 1. The gate now comes from the
+        number's own brightness. Real console crop (JPEG death-window frame)
+        plus a synthetic digit colour that the old gate cuts entirely."""
+        self.assertEqual(
+            READER.read(_fixture_frame("wave_strip_w40_dim_blue.png"))['wave'], 40)
+        for n in (40, 7, 58, 104, 255):
+            with self.subTest(wave=n):
+                self.assertEqual(
+                    READER.read(_render(n, color=(130, 30, 40)))['wave'], n)
+
+    def test_bare_zero_is_reported_apart_from_the_wave(self):
+        r = READER.read(_render(10))
+        self.assertEqual((r['wave'], r['wave_zero']), (10, False))
+        fr = _render(10)
+        fr[Y0 - 1:Y0 + 13, CELLS[1] - 2:CELLS[1] + 8] = 0       # drop the '1'
+        r = READER.read(fr)
+        self.assertEqual((r['wave'], r['wave_zero']), (None, True))
+
     def test_reading_carries_wave_box_spans(self):
         r = READER.read(_render(104))
         self.assertGreaterEqual(len(r['wave_boxes']), 3)
@@ -185,6 +205,7 @@ class BookkeeperDeepWaveTest(unittest.TestCase):
             raw = os.path.join(d, "logs", "hud_waves_raw.jsonl")
             with open(raw) as fh:
                 rows = [json.loads(l) for l in fh]
+            rows = [r for r in rows if r.get('event') != 'accepted']
             self.assertTrue(any(r['wave_raw'] == 10 and r['rejected'] for r in rows))
             self.assertTrue(any(r['streak_rejected'] for r in rows))
             self.assertTrue(all(r['src'] == 'hud_raw' for r in rows))
@@ -224,6 +245,128 @@ class BookkeeperDeepWaveTest(unittest.TestCase):
         self.assertEqual(bk.wave, 50)
         f.feed(49, 3)                     # backward: refused
         self.assertEqual(bk.wave, 50)
+
+
+class _Wrap:
+    """Feed raw reads to a bookkeeper; reads are what the reader reports."""
+    def __init__(self, **kw):
+        self.bk, self.ev = _bk(**kw)
+        self.f = _Feeder(self.bk)
+
+    def read(self, r, n):
+        for _ in range(n):
+            self.f.t += 0.2
+            self.bk.feed(dict(score=3000000, wave=r, lives=5, conf=0.95),
+                         t=self.f.t, player_visible=True)
+
+    def walk(self, reads, n=3):
+        out = []
+        for r in reads:
+            self.read(r, n)
+            out.append(self.bk.wave)
+        return out
+
+
+class WrapAwareBookkeeperTest(unittest.TestCase):
+    def test_modulo_layout_98_99_0_1_2(self):
+        w = _Wrap()
+        self.assertEqual(w.walk([97, 98, 99]), [97, 98, 99])
+        out = io.StringIO()
+        with redirect_stdout(out):
+            w.read(0, 6)
+        self.assertEqual(w.bk.wave, 100)
+        self.assertIn("wave counter wrapped: showing 0, counting 100",
+                      out.getvalue())
+        self.assertEqual(w.walk([1, 2]), [101, 102])
+        self.assertEqual(w.bk.max_wave, 102)
+        self.assertEqual(w.bk.offset, 100)
+
+    def test_three_digit_layout_same_result(self):
+        w = _Wrap()
+        self.assertEqual(w.walk([98, 99, 100, 101, 102]),
+                         [98, 99, 100, 101, 102])
+        self.assertEqual(w.bk.offset, 0)
+
+    def test_small_reads_ignored_away_from_the_wrap_zone(self):
+        for at in (40, 93, 94):
+            with self.subTest(wave=at):
+                w = _Wrap()
+                w.walk([at - 1, at])
+                w.read(1, 12)
+                w.read(0, 12)
+                self.assertEqual(w.bk.wave, at)
+
+    def test_fewer_than_six_wrap_reads_are_ignored(self):
+        w = _Wrap()
+        w.walk([98, 99])
+        w.read(0, 5)
+        self.assertEqual(w.bk.wave, 99)
+        w.read(99, 1)                        # contradiction resets the streak
+        w.read(0, 5)
+        self.assertEqual(w.bk.wave, 99)
+        w.read(0, 1)
+        self.assertEqual(w.bk.wave, 100)
+
+    def test_wrap_streak_broken_by_a_different_small_read(self):
+        w = _Wrap()
+        w.walk([98, 99])
+        w.read(0, 3)
+        w.read(2, 3)
+        w.read(0, 3)
+        self.assertEqual(w.bk.wave, 99)
+
+    def test_wrap_candidate_from_95_and_skipped_waves(self):
+        w = _Wrap()
+        w.walk([94, 95])
+        w.read(3, 6)                         # 96..99 missed: 103
+        self.assertEqual(w.bk.wave, 103)
+
+    def test_zero_as_wave_zero_flag_counts_the_same(self):
+        w = _Wrap()
+        w.walk([98, 99])
+        for _ in range(6):
+            w.f.t += 0.2
+            w.bk.feed(dict(score=3000000, wave=None, wave_zero=True, lives=5,
+                           conf=0.9), t=w.f.t, player_visible=True)
+        self.assertEqual(w.bk.wave, 100)
+
+    def test_second_wrap_at_199_gives_200(self):
+        w = _Wrap()
+        w.walk([98, 99])
+        w.read(0, 6)
+        self.assertEqual(w.bk.wave, 100)
+        w.walk(list(range(2, 100, 7)) + [99], n=3)   # 102 .. 199 (+30 window)
+        self.assertEqual(w.bk.wave, 199)
+        w.read(0, 6)
+        self.assertEqual(w.bk.wave, 200)
+        self.assertEqual(w.bk.offset, 200)
+        w.read(4, 3)
+        self.assertEqual(w.bk.wave, 204)
+
+    def test_events_and_raw_log_say_how_each_wave_was_accepted(self):
+        with tempfile.TemporaryDirectory() as d:
+            w = _Wrap(log_path=os.path.join(d, "hud_waves.jsonl"))
+            w.walk([98, 99])
+            w.read(0, 6)
+            w.walk([1])
+            deep = [(k['wave'], k['how'], k['first100']) for kind, k in w.ev
+                    if kind == 'deep_wave']
+            self.assertEqual(deep, [(98, 'direct', False), (99, 'direct', False),
+                                    (100, 'wrap', True), (101, 'offset', False)])
+            with open(os.path.join(d, "hud_waves_raw.jsonl")) as fh:
+                acc = [json.loads(l) for l in fh]
+            acc = [(r['wave_acc'], r['how']) for r in acc
+                   if r.get('event') == 'accepted']
+            self.assertEqual(acc, [(98, 'direct'), (99, 'direct'),
+                                   (100, 'wrap'), (101, 'offset')])
+
+    def test_new_game_after_a_wrap_needs_a_small_score(self):
+        w = _Wrap()
+        w.walk([98, 99])
+        w.read(0, 6)
+        w.read(1, 12)                        # wave 101, score 3M: no new game
+        self.assertEqual(w.bk.wave, 101)
+        self.assertEqual(w.bk.offset, 100)
 
 
 def _frame(v=0):

@@ -405,6 +405,12 @@ calibration alone stays in `logs/hardware_report/` so the next run finds it):
   wave is >= 90 or a read was refused, and the console prints
   `[hud] REJECTED wave read N` when three agreeing reads are refused
   as out of window (once per 30 s).
+  The console may show the wave modulo 100 after 99 (wave 100 as "0", 103 as
+  "3"); from wave 95 up the bookkeeper therefore accepts six agreeing small
+  reads (0-5) as a wrap (`[hud] wave counter wrapped: showing R, counting W`)
+  and reads later small values as hundreds-offset + read. A three-digit
+  layout is accepted directly as before. `hud_waves_raw.jsonl` marks each
+  accepted wave deep in the game as `direct`, `wrap` or `offset`.
 
 Analyse a returned folder with:
 
