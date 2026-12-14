@@ -82,7 +82,7 @@ earlier version, so it helps to know the eras.
 | Nov 2026 | Knob screens in the MAME lab (walls, the Nov 26 round) | twelve arms, none better than base | A hand-tuned bot at a local optimum. Console base batch of 60 games: mean 42.0. |
 | Dec 3–4 2026 | Console baseline of 100 games, the wave-number finding, single-wave lab episodes, four more rounds of knobs ([the Dec 3-4 round](#the-dec-3-4-round-console-round-23-and-the-lab-work-behind-it)) | console mean 41.7, NET −0.054 to −0.060; waves ending in 9 cost 1.81 deaths each | Swarm evasion and the tick fix are real but small; everything else lost. Next: a console test of the tick fix. |
 | Dec 7 2026 | Console round 24 (tick fix, two sessions; swarm evasion, one session) and the lab test of the operator's grunt-wave opening ([the Dec 7 round](#the-dec-7-round-console-round-24-and-the-operators-grunt-wave-opening)) | console base still 41.7; tick fix 37.1 over 40 games; swarm session 33.1 | Tick fix closed (works as built, changes nothing). The swarm session was spoiled by a bug (a wave latch never reset on the console), fixed. The operator's opening lost in the lab. Next: `base5`, then two `swarm2` sessions. |
-| Dec 10-13 2026 | Console round 25: two `swarm2` sessions and one plain `base5` session, all without `--visualize`; a video study of strong players ([the Dec 13 round](#the-dec-13-round-console-round-25-the-wave-104-game-and-what-strong-players-do)) | `swarm2` 48.3 and 41.1, `base5` 46.1 (median 40 everywhere); one game went past wave 100 (very probably W104, counter stuck at 99) | Swarm evasion closed: net zero on the console. Typical game unchanged, tail fatter (may be luck). Wave counter wrap fixed (`r25-20261213`). Next: plain `base6` sessions. |
+| Dec 10-13 2026 | Console round 25: two `swarm2` sessions and one plain `base5` session, all without `--visualize`; a video study of strong players ([the Dec 13 round](#the-dec-13-round-console-round-25-the-wave-104-game-and-what-strong-players-do)) | `swarm2` 48.3 and 41.1, `base5` 46.0 (median 40 everywhere); one game went past wave 100 (very probably W104, counter stuck at 99) | Swarm evasion closed: net zero on the console. Typical game unchanged, tail fatter (may be luck). Wave counter wrap fixed (`r25-20261213`). Next: plain `base6` sessions. |
 
 **There are three versions of the same bot, and the difference matters:**
 
@@ -576,7 +576,7 @@ The next console test is plain sessions tagged `base6` ([§6](#6-whats-still-ope
 | [What strong players do on a grunt wave (video study)](#video-study) | a finding: wall, distance from the pack, circling; a lab arm is being built |
 
 <details>
-<summary><a id="console-round25"></a>⚪ <b>The console batch</b>: base5 46.1, swarm2 48.3 and 41.1, against 41.7 over 100 base games; median unchanged at 40</summary>
+<summary><a id="console-round25"></a>⚪ <b>The console batch</b>: base5 46.0, swarm2 48.3 and 41.1, against 41.7 over 100 base games; median unchanged at 40</summary>
 
 **What was run.** `swarm2` = `FSM_SWARM_EVADE=4 FSM_SWARM_EVADE_R=150 FSM_SWARM_EVADE_MODE=1 FSM_SWARM_EVADE_H=8 FSM_SWARM_EVADE_WAVE_NG=50` (Dec 10 and Dec 12), `base5` = no knobs (Dec 13), 20 games each, build `r24-20261207`, the operator's rig, all three without `--visualize`.
 
@@ -586,7 +586,7 @@ The next console test is plain sessions tagged `base6` ([§6](#6-whats-still-ope
 | `swarm2`, Dec 10 | 20 | 48.3 | 43.5 | 89 (and an 88) |
 | `swarm2`, Dec 12 | 20 | 41.1 | 39.5 | 60 |
 | `swarm2`, pooled | 40 | 44.7 | | 89 |
-| `base5`, Dec 13 | 20 | 46.1 (45.8 as logged) | 40 | 104 (logged as 99, [below](#wave-104-game)) |
+| `base5`, Dec 13 | 20 | 46.0 (45.8 as logged) | 40 | 104 (logged as 99, [below](#wave-104-game)) |
 
 `base5` final waves as logged: 28 29 34 35 36 37 38 39 40 40 40 41 43 45 50 55 59 60 67 and one game logged as 99 whose true final wave is 104.
 

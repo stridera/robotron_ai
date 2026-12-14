@@ -18,7 +18,7 @@ the round 23 notes, the round 24 notes and the round 25 notes.
 cannot be separated with this data; the knobs and the build are ruled out as the cause because the no-knob session did as well. Swarm evasion was tested properly on the console this round and is closed (net zero). The hardware latency budget is spent (rounds 15-20, below).
 Since November every planner or targeting knob screened in the MAME lab has lost or tied.
 
-**Build.** `r25-20261213` (`d64ee0d` and `a19117c`, on branch `t3/process-new-run-data`; as of this writing not yet merged to `main`, which is at `c626065` with build `r24-20261207`): the console prints `[cli] build: r25-20261213` under `knobs pinned:` and writes `build_id` to `report.json`.
+**Build.** `r25-20261213` (`d64ee0d` and `a19117c`, on `main` since 2026-12-13): the console prints `[cli] build: r25-20261213` under `knobs pinned:` and writes `build_id` to `report.json`.
 Changes against r24: the wave reader and bookkeeper only (below), the safety-net logging, and the `deep/` proof frames. No change under `engine/` or in `brain.py`; the golden-hash test is untouched; 414 unit tests pass
 (`~/robotron_box/.venv/bin/python -m unittest discover -s robotron_ai/tests -t .`, run from the parent of a directory named `robotron_ai`). The sessions of this round ran on `r24-20261207` (from `C:\robotronai26`).
 
@@ -32,7 +32,7 @@ Changes against r24: the wave reader and bookkeeper only (below), the safety-net
 | `swarm2`, Dec 10 (`FSM_SWARM_EVADE=4 _R=150 _MODE=1 _H=8 _WAVE_NG=50`) | 20 | 48.3 | 43.5 | 89 (also an 88) |
 | `swarm2`, Dec 12 | 20 | 41.1 | 39.5 | 60 |
 | `swarm2`, pooled | 40 | 44.7 | | 89 |
-| `base5`, Dec 13, no knobs | 20 | 46.1 (45.8 as logged) | 40 | 104 (logged 99) |
+| `base5`, Dec 13, no knobs | 20 | 46.0 (45.8 as logged) | 40 | 104 (logged 99) |
 
 `base5` final waves as logged: 28 29 34 35 36 37 38 39 40 40 40 41 43 45 50 55 59 60 67 and 99 (the wave-104 game). All three Dec 10-13 sessions: knobs and build line confirmed in the console text and `report.json`, no warnings.
 Differences in mean wave, game bootstrap, as logged: `base5` - base +4.0 [-2.7, +12.0] (p = 0.22); `swarm2` - base +3.0 [-2.3, +8.7] (p = 0.24); `swarm2` - `base5` -1.0 [-9.6, +7.1] (p = 0.82); all 60 no-visualize games - base +3.3 [-1.3, +8.0] (p = 0.15).
