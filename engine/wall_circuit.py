@@ -25,6 +25,10 @@ grunts remain:
   veto     the planner always runs after the circuit. FSM_WALLC_DEV / _DEV_B (default 8 = unlimited) limit how many compass
            steps its move may turn away from the circuit's heading in the run to the wall / in the circuit: a larger turn
            is replaced by the heading itself (counted), so the planner can only nudge, not reverse, the committed run.
+  no run   FSM_WALLC_RUN=0: no run to the wall at all; the stock FSM / FSM_SWARM_EVADE (G2) does the escape and the circuit
+           starts only once the player is within FSM_WALLC_AT of a wall with the pack on one side (largest angular gap between
+           the grunts within 250 px >= FSM_WALLC_GAP degrees, default 100); a running circuit yields to the escape again when
+           that gap falls below FSM_WALLC_GAP_KEEP (60) and ends if the wall is lost (> 120 px away).
   hand-back at <= FSM_WALLC_K grunts (8 ticks in a row) for the rest of the wave; the stock FSM rescues and hunts.
 
 All state lives in WallCircuit.reset(new_wave), owned by grunt_open.Breakout.reset (so brain.reset_knob_state clears it
@@ -48,6 +52,9 @@ WALLC_D = float(os.environ.get("FSM_WALLC_D", "250"))
 WALLC_FIRE = int(os.environ.get("FSM_WALLC_FIRE", "0"))
 WALLC_FIRE_N = int(os.environ.get("FSM_WALLC_FIRE_N", "3"))
 WALLC_KEEPFIRE = int(os.environ.get("FSM_WALLC_KEEPFIRE", "0"))
+WALLC_RUN = int(os.environ.get("FSM_WALLC_RUN", "1"))
+WALLC_GAP = float(os.environ.get("FSM_WALLC_GAP", "100"))
+WALLC_GAP_KEEP = float(os.environ.get("FSM_WALLC_GAP_KEEP", "60"))
 WALLC_DEV = int(os.environ.get("FSM_WALLC_DEV", "8"))
 WALLC_DEV_B = int(os.environ.get("FSM_WALLC_DEV_B", "8"))
 WALLC_K = int(os.environ.get("FSM_WALLC_K", "10"))
@@ -155,7 +162,16 @@ class WallCircuit:
                 self.phase, self.done = 0, True
             return mv, fr, False
         self.lo = 0
-        if self.phase == 0:
+        if self.phase == 0 and not WALLC_RUN:
+            w, dw = nearest_wall(px, py)
+            if dw > WALLC_AT or go.max_gap(px, py, grunts) < WALLC_GAP:
+                self._count("wait_ticks")
+                return mv, fr, False
+            self.phase, self.age = 2, 0
+            self._begin_circuit(px, py, grunts, w)
+            self._count("starts")
+            self._count("arrivals")
+        elif self.phase == 0:
             if self.delay < WALLC_DELAY:
                 self.delay += 1
                 self._count("delay_ticks")
@@ -165,13 +181,17 @@ class WallCircuit:
         self.age += 1
         w, dw = nearest_wall(px, py)
         if self.phase == 1 and (dw <= WALLC_AT or self.age > A_MAX):
-            self.phase, self.age, self.wall = 2, 0, w
-            cx = sum(g[0] for g in grunts) / n
-            cy = sum(g[1] for g in grunts) / n
-            self.cw = {"T": 1 if px >= cx else -1, "B": 1 if px < cx else -1,
-                       "L": 1 if py < cy else -1, "R": 1 if py > cy else -1}[w]
-            self.since_flip = 99
+            self.phase, self.age = 2, 0
+            self._begin_circuit(px, py, grunts, w)
             self._count("arrivals" if dw <= WALLC_AT else "a_timeouts")
+        if self.phase == 2 and not WALLC_RUN:
+            if dw > 120.0:
+                self.phase = 0                                   # lost the wall: wait for the escape to bring us back
+                self._count("lost_wall")
+                return mv, fr, False
+            if go.max_gap(px, py, grunts) < WALLC_GAP_KEEP:
+                self._count("yield_ticks")                       # enclosed again: the escape takes this tick
+                return mv, fr, False
         if self.phase == 1:
             h = self._run_to_wall(px, py, grunts, hulks)
             self._count("a_ticks")
@@ -190,6 +210,16 @@ class WallCircuit:
         return h, fr, True
 
     # ------------------------------------------------------------------------------------------------
+    def _begin_circuit(self, px, py, grunts, w):
+        """Start the circuit on wall w: rotation direction away from the grunt centroid."""
+        n = len(grunts)
+        cx = sum(g[0] for g in grunts) / n
+        cy = sum(g[1] for g in grunts) / n
+        self.wall = w
+        self.cw = {"T": 1 if px >= cx else -1, "B": 1 if px < cx else -1,
+                   "L": 1 if py < cy else -1, "R": 1 if py > cy else -1}[w]
+        self.since_flip = 99
+
     def _run_to_wall(self, px, py, grunts, hulks):
         costs = go.corridor_costs(px, py, grunts, hulks, True)
         walls = ("T", "B", "L", "R") if WALLC_SIDE else ("T", "B")

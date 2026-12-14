@@ -28,7 +28,7 @@ def cluster(n, cx, cy, r=25.0):
 
 def _off():
     wc.configure(WALLC=0, WALLC_SIDE=0, WALLC_DELAY=0, WALLC_HOLD=4, WALLC_AT=35.0, WALLC_INSET=25.0, WALLC_D=250.0,
-                 WALLC_FIRE=0, WALLC_FIRE_N=3, WALLC_KEEPFIRE=0, WALLC_DEV=8, WALLC_DEV_B=8, WALLC_K=10, WALLC_WAVE_NG=50)
+                 WALLC_FIRE=0, WALLC_FIRE_N=3, WALLC_KEEPFIRE=0, WALLC_DEV=8, WALLC_DEV_B=8, WALLC_RUN=1, WALLC_GAP=100.0, WALLC_GAP_KEEP=60.0, WALLC_K=10, WALLC_WAVE_NG=50)
 
 
 class WallCircuitTest(unittest.TestCase):
@@ -232,6 +232,27 @@ class WallCircuitTest(unittest.TestCase):
         finally:
             cp.set_fireplan(False)
             cp.set_fire_alt(False)
+
+    def test_run_0_leaves_the_escape_to_others_and_circles_once_at_a_wall(self):
+        wc.configure(WALLC_RUN=0, WALLC_D=0.0)
+        go.configure(SWARM_EVADE=4, SWARM_EVADE_R=150.0, SWARM_EVADE_WAVE_NG=50)
+        try:
+            bo = go.Breakout()
+            mv, fr = bo.pre(332.0, 246.0, ring(70, 100), 7, 4)
+            self.assertEqual(bo.mode, 2)                              # evade (G2) escapes
+            self.assertEqual(bo.stats["bo_wall_wait_ticks"], 1)
+            pack = cluster(60, 300.0, 200.0)
+            mv, fr = bo.pre(420.0, 30.0, pack, 7, 4)                  # at the top wall, pack on one side
+            self.assertEqual(bo.mode, 5)
+            self.assertEqual(bo.stats["bo_wall_starts"], 1)
+            mv, fr = bo.pre(420.0, 30.0, ring(70, 60, 420.0, 30.0), 7, 4)   # enclosed: yields to evade
+            self.assertEqual(bo.mode, 2)
+            self.assertEqual(bo.stats["bo_wall_yield_ticks"], 1)
+            mv, fr = bo.pre(420.0, 250.0, pack, 7, 4)                 # lost the wall
+            self.assertEqual(bo.wc.phase, 0)
+            self.assertEqual(bo.stats["bo_wall_lost_wall"], 1)
+        finally:
+            go.configure(SWARM_EVADE=0, SWARM_EVADE_R=110.0, SWARM_EVADE_WAVE_NG=0)
 
     def test_brain_end_to_end(self):
         sprites = [P] + ring(35, 100)
