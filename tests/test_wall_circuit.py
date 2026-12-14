@@ -28,7 +28,7 @@ def cluster(n, cx, cy, r=25.0):
 
 def _off():
     wc.configure(WALLC=0, WALLC_SIDE=0, WALLC_DELAY=0, WALLC_HOLD=4, WALLC_AT=35.0, WALLC_INSET=25.0, WALLC_D=250.0,
-                 WALLC_FIRE=0, WALLC_FIRE_N=3, WALLC_KEEPFIRE=0, WALLC_K=10, WALLC_WAVE_NG=50)
+                 WALLC_FIRE=0, WALLC_FIRE_N=3, WALLC_KEEPFIRE=0, WALLC_DEV=8, WALLC_DEV_B=8, WALLC_K=10, WALLC_WAVE_NG=50)
 
 
 class WallCircuitTest(unittest.TestCase):
@@ -206,6 +206,32 @@ class WallCircuitTest(unittest.TestCase):
         self.assertNotIn("bo_wall_override_a", self.bo.stats)
         self.bo.post(3 if mv != 3 else 7)
         self.assertEqual(self.bo.stats["bo_wall_override_a"], 1)
+
+    def test_dev_limits_the_planner_turn_and_fire_2_fires_every_tick(self):
+        wc.configure(WALLC_DEV=1, WALLC_FIRE=2)
+        mv, fr = self.pre(332.0, 246.0, ring(70, 100), 7, 3)
+        self.assertEqual(fr, mv)                                    # fire along the committed heading, nothing in the lane
+        self.assertTrue(self.bo.wc.fire_set)
+        far = 5 if mv in (8, 1, 2) else 1                            # a turn of more than one compass step
+        self.assertEqual(self.bo.post(far), mv)                     # replaced by the committed heading
+        self.assertEqual(self.bo.stats["bo_wall_lane_kept_a"], 1)
+        near = 2 if mv == 1 else 1
+        self.assertEqual(self.bo.post(near), near)                  # a nudge passes
+
+    def test_keep_fire_2_lets_fireplan_through_but_not_fire_alt(self):
+        cp.set_fireplan(True)
+        cp.set_fire_alt(True, 400.0)
+        try:
+            sprites = [(300.0, 250.0, "Player", 0.0, 0.0), (340.0, 250.0, "Grunt", 0.0, 0.0), (300.0, 200.0, "Grunt", 0.0, 0.0)]
+            mv, f_all = cp.clearance_search(sprites, 3, 1, keep_fire=True)
+            self.assertEqual(f_all, 1)
+            cp.reset_dither_state()
+            cp.LAST_FIRE = 0
+            mv2, f2 = cp.clearance_search(sprites, 3, 1, keep_fire=2)
+            self.assertEqual(mv, mv2)
+        finally:
+            cp.set_fireplan(False)
+            cp.set_fire_alt(False)
 
     def test_brain_end_to_end(self):
         sprites = [P] + ring(35, 100)

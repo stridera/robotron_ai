@@ -705,7 +705,7 @@ class ChampionBrain:
         else:
             keep = go.BREAKOUT_FIRE >= 2 and self.breakout.mode == 1      # wall escape: the lane aim survives the planner
             if go.wcm.WALLC_KEEPFIRE and self.breakout.mode in (4, 5) and self.breakout.wc.fire_set:
-                keep = True                                                # wall circuit: held fire survives the planner
+                keep = 2 if go.wcm.WALLC_KEEPFIRE == 2 else True           # wall circuit: held fire survives the planner
             f0 = fr
             if mv == 0 and self.breakout.mode == 5:
                 # wall circuit stands still: the planner is asked about the heading it would have run; it must agree

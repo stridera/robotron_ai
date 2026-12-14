@@ -172,9 +172,12 @@ REGISTRY = OrderedDict([
     ("FSM_WALLC_AT", ("35", "px from the border at which the run to the wall ends and the circuit begins")),
     ("FSM_WALLC_INSET", ("25", "px from the border the circuit hugs")),
     ("FSM_WALLC_D", ("250", "px, 0 = off. The circuit stands still while the grunt centroid is farther than D + 30 px and no grunt is within 120 px")),
-    ("FSM_WALLC_FIRE", ("0", "0 = stock fire during the circuit, 1 = fire toward the densest part of the pack, octant held >= FSM_WALLC_FIRE_N ticks")),
+    ("FSM_WALLC_FIRE", ("0", "0 = stock fire during the circuit, 1 = fire toward the densest part of the pack, octant held >= FSM_WALLC_FIRE_N ticks, "
+                             "2 = also fire along the committed heading on every tick of the run to the wall")),
     ("FSM_WALLC_FIRE_N", ("3", "ticks the held fire octant is kept")),
-    ("FSM_WALLC_KEEPFIRE", ("0", "1 = the planner's FIREPLAN and FIRE_ALT may not change the wall circuit's held fire")),
+    ("FSM_WALLC_KEEPFIRE", ("0", "1 = the planner's FIREPLAN and FIRE_ALT may not change the wall circuit's held fire, 2 = only FIRE_ALT may not")),
+    ("FSM_WALLC_DEV", ("8", "compass steps the planner may turn the move away from the wall circuit's heading in the run to the wall (8 = unlimited)")),
+    ("FSM_WALLC_DEV_B", ("8", "the same during the circuit")),
     ("FSM_WALLC_K", ("10", "grunts at or below which the wall circuit hands back to the stock FSM for the rest of the wave")),
     ("FSM_WALLC_WAVE_NG", ("50", "G: the wall circuit acts only on a latched swarm wave (see FSM_SWARM_EVADE_WAVE_NG)")),
     ("VSEARCH_ANTI_DITHER", ("0", "0 = off; 3 = block reversals (>= 135 degrees), 2 = also 90-degree turns, "

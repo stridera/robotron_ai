@@ -19,7 +19,12 @@ grunts remain:
   fire     FSM_WALLC_FIRE=0 stock fire. 1: fire toward the densest part of the pack, the octant held for at least
            FSM_WALLC_FIRE_N ticks (humans change the fire direction ~5 times a second, the bot 16); a spheroid, quark,
            enforcer or tank within 450 px keeps the stock fire; never along a lane whose first target is a hulk.
-           FSM_WALLC_KEEPFIRE=1: the planner's FIREPLAN and FIRE_ALT may not change that held fire (brain.py keep_fire).
+           FSM_WALLC_FIRE=2 also fires along the committed heading on every tick of the run to the wall (not only when a
+           grunt stands in the lane). FSM_WALLC_KEEPFIRE=1: the planner's FIREPLAN and FIRE_ALT may not change the fire the
+           wall circuit set; 2: only FIRE_ALT may not (FIREPLAN, fire at the binding threat, still may) (brain.py keep_fire).
+  veto     the planner always runs after the circuit. FSM_WALLC_DEV / _DEV_B (default 8 = unlimited) limit how many compass
+           steps its move may turn away from the circuit's heading in the run to the wall / in the circuit: a larger turn
+           is replaced by the heading itself (counted), so the planner can only nudge, not reverse, the committed run.
   hand-back at <= FSM_WALLC_K grunts (8 ticks in a row) for the rest of the wave; the stock FSM rescues and hunts.
 
 All state lives in WallCircuit.reset(new_wave), owned by grunt_open.Breakout.reset (so brain.reset_knob_state clears it
@@ -43,6 +48,8 @@ WALLC_D = float(os.environ.get("FSM_WALLC_D", "250"))
 WALLC_FIRE = int(os.environ.get("FSM_WALLC_FIRE", "0"))
 WALLC_FIRE_N = int(os.environ.get("FSM_WALLC_FIRE_N", "3"))
 WALLC_KEEPFIRE = int(os.environ.get("FSM_WALLC_KEEPFIRE", "0"))
+WALLC_DEV = int(os.environ.get("FSM_WALLC_DEV", "8"))
+WALLC_DEV_B = int(os.environ.get("FSM_WALLC_DEV_B", "8"))
 WALLC_K = int(os.environ.get("FSM_WALLC_K", "10"))
 WALLC_WAVE_NG = int(os.environ.get("FSM_WALLC_WAVE_NG", "50"))
 
@@ -168,7 +175,7 @@ class WallCircuit:
         if self.phase == 1:
             h = self._run_to_wall(px, py, grunts, hulks)
             self._count("a_ticks")
-            if go.lane_grunt(px, py, h, grunts):
+            if WALLC_FIRE >= 2 or go.lane_grunt(px, py, h, grunts):
                 fr = h
                 self.fire_set = True
             return h, fr, True

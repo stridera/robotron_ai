@@ -494,7 +494,12 @@ class Breakout:
         if self.mode == 3 and mv != self.orb_h:
             self._count("orbit_planner_override")          # the planner judged the tangential move unsafe and won
         if self.mode in (4, 5) and mv != self.cmd:
-            self._count("wall_override_" + ("a" if self.mode == 4 else "b"))    # the planner vetoed the wall circuit's move
+            tag = "a" if self.mode == 4 else "b"
+            self._count("wall_override_" + tag)                                  # the planner vetoed the wall circuit's move
+            dev = wcm.WALLC_DEV if self.mode == 4 else wcm.WALLC_DEV_B
+            if self.cmd >= 1 and mv >= 1 and _angdist(mv, self.cmd) > dev:
+                self._count("wall_lane_kept_" + tag)                             # a bigger turn than allowed: keep the heading
+                return self.cmd
         return mv
 
 

@@ -182,13 +182,14 @@ def main():
     first = int(sys.argv[sys.argv.index("--first") + 1]) if "--first" in sys.argv else 0
     minw = int(sys.argv[sys.argv.index("--min-wave") + 1]) if "--min-wave" in sys.argv else 0
     args = [a for a in args if a not in (str(first), str(minw))]
-    cols, dcols = collections.OrderedDict(), collections.OrderedDict()
+    cols, dcols, livess = collections.OrderedDict(), collections.OrderedDict(), collections.OrderedDict()
     for a in args:
         lab, spec = a.split("=", 1)
         d, _, arm = spec.partition(":")
         rows, lives = column(load_episodes(d, arm or None, first), minw)
         cols[lab] = summarize(rows)
         dcols[lab] = deaths_summary(lives)
+        livess[lab] = lives
     keys = list(next(iter(cols.values())).keys())
     labs = list(cols)
     print("| measure | " + " | ".join(labs) + (" | humans (clean | 5dt) |" if "--human" in sys.argv else " |"))
@@ -202,6 +203,16 @@ def main():
     for lab in labs:
         s = dcols[lab]
         print(f"  {lab:14s} {s['n']:4d} | {s['pos']} | {s['wall_dist']:.0f} | {s['since']:.1f} | {s['killer']} | {s['kdist']:.0f} | {s['modes']}")
+    if "--bymode" in sys.argv:
+        print("\ndeaths by bot mode: n | centre/wall/corner % | median wall dist px | median s since spawn | killers % | median killer dist px")
+        for lab in labs:
+            for m in sorted({x["mode"] for x in livess[lab]}):
+                sub = [x for x in livess[lab] if x["mode"] == m]
+                if len(sub) < 5:
+                    continue
+                d = deaths_summary(sub)
+                wd = float(np.median([x["wd"] for x in sub]))
+                print(f"  {lab:14s} mode {m}: {d['n']:4d} | {d['pos']} | {wd:.0f} | {d['since']:.1f} | {d['killer']} | {d['kdist']:.0f}")
 
 
 if __name__ == "__main__":

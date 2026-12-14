@@ -660,14 +660,20 @@ def clearance_search(sprites, fsm_mv, first_fire, keep_fire=False):
     plus the opt-in FIRE_ALT fire-direction alternation.
     keep_fire (FSM_BREAKOUT_FIRE=2 during the wall escape): the planner still chooses the move but the fire aim
     first_fire is kept; FIREPLAN / FIRE_ALT changes are only counted in FIRE_CHANGES."""
+    global LAST_MV, LAST_FIRE
     mv, fire = _clearance_search_impl(sprites, fsm_mv, first_fire)
     if ANTI_DITHER > 0:
-        global LAST_MV
         LAST_MV = mv
+    if keep_fire == 2:                  # only FIRE_ALT may not change the aim; FIREPLAN (fire at the binding threat) still may
+        if FIRE_ALT:
+            f2 = _alternate_fire(sprites, fire, mv)
+            if f2 != fire:
+                FIRE_CHANGES["alt"] += 1
+            LAST_FIRE = fire
+        return mv, fire
     if keep_fire:
         if fire != first_fire:
             FIRE_CHANGES["fireplan"] += 1
-        global LAST_FIRE
         f2 = _alternate_fire(sprites, first_fire, mv) if FIRE_ALT else first_fire
         if f2 != first_fire:
             FIRE_CHANGES["alt"] += 1
