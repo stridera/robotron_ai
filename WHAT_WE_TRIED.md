@@ -43,7 +43,7 @@ measured every one of them, most of them more than once.
 | "Dodge earlier / give it more room" | ❌ A little extra room (15%) helps and ships. Anything more loses. | [details](#bigger-safety-margins) |
 | "Break out of the grunt swarm at a wave start" | ⚪ Committed breakout lost (0.3 to 1.0 *more* deaths a wave). Steering by the least blocked corridor on swarm waves only (G2) saves 0.2-0.35 deaths a wave on waves 19/29/39, but whole-game NET is zero in the lab. Default off. Console (`swarm2`, 40 games, Dec 10 and 12): grunt deaths −0.32 a wave but rescues −1.18, net men +0.00. Closed. | [details](#swarm2-verdict) |
 | "Run for the emptiest wall, shooting, then circle the herd" (the operator's opening) | ❌ Built and run on waves 19/29/39 on Dec 7. The wall escape costs 2-2.6 *more* deaths a wave; the orbit is worse than plain steering. Leaving hulks alone does nothing. | [details](#gruntorbit-round) |
-| "Copy how strong players open the grunt waves" | In progress. Measured from 19 videos (Dec 13): they reach a wall, stay about 250 px from the pack and circle it, and shoot slower than the bot. A lab arm ("wall circuit") is in progress, not a result. | [details](#video-study) |
+| "Copy how strong players open the grunt waves" | ❌ Measured from 19 videos (Dec 13): they reach a wall, stay about 250 px from the pack and circle it, and shoot slower than the bot. Built into the bot as a wall circuit: the circuit is safe but the run to the wall loses 0.1-0.6 deaths a wave; with G2's escape in front it only matches G2. A herd-rollout planner (accurate model, 2.5 ms) also only matches G2. Five grunt-wave openings now end at the same 0.2-0.4 deaths saved a wave, paid in rescues. Closed for now. | [wall circuit](#wall-circuit), [rollout](#herd-rollout), [study](#video-study) |
 | "Can the bot get past wave 100?" | Very probably yes already, on the console, no knobs: one `base5` game (Dec 13) went from 99 to 104 while the wave counter, which seems to wrap at 100 on the Xbox, stayed at 99. About 90% sure, no picture; fixed in `r25-20261213`. | [details](#wave-104-game) |
 | "Spare the last grunt so the civilians can be rescued" | ❌ Tried twice (Nov 26, and rebuilt Dec 3). The chance comes up in 6-10% of waves; NET −0.014 to −0.040. | [details](#spare-a-grunt-v2) |
 | "Shoot the cruise missile that is lined up" | ❌ Three approaches, 15 mini-screen arms. The shots come out of the shots at grunts and progs. | [details](#dec03-missile-round) |
@@ -573,7 +573,9 @@ The next console test is plain sessions tagged `base6` ([§6](#6-whats-still-ope
 | [The console batch: three sessions, no established change in the typical game](#console-round25) | ⚪ a fatter tail that may be luck; the knob and the build are not the cause |
 | [The wave-104 game and the wave counter wrap](#wave-104-game) | a finding (about 90% sure) and a fix, `r25-20261213` |
 | [Swarm evasion on the console: the verdict](#swarm2-verdict) | ⚪ net zero on the console, closed, default off |
-| [What strong players do on a grunt wave (video study)](#video-study) | a finding: wall, distance from the pack, circling; a lab arm is being built |
+| [What strong players do on a grunt wave (video study)](#video-study) | a finding: wall, distance from the pack, circling |
+| [Wall circuit: the video measurements built into the bot](#wall-circuit) | ❌ the circuit works, the run to the wall kills; with G2's escape in front it only matches G2 |
+| [Herd rollout planner: predict the herd, plan the first seconds](#herd-rollout) | ⚪ the model is accurate and fits the budget; the result matches G2 and does not beat it |
 
 <details>
 <summary><a id="console-round25"></a>⚪ <b>The console batch</b>: base5 46.0, swarm2 48.3 and 41.1, against 41.7 over 100 base games; median unchanged at 40</summary>
@@ -666,7 +668,7 @@ This is the lab's result again ([the Dec 3-4 round](#grunt-openings), [the Dec 7
 </details>
 
 <details>
-<summary><a id="video-study"></a><b>What strong players do on a grunt wave</b>: the bot's detector can read clean gameplay video; 19 openings by strong players measured against the bot's own; a lab arm built on it is in progress</summary>
+<summary><a id="video-study"></a><b>What strong players do on a grunt wave</b>: the bot's detector can read clean gameplay video; 19 openings by strong players measured against the bot's own; two lab arms built on it ([the wall circuit](#wall-circuit), [the herd rollout](#herd-rollout)) did not beat swarm evasion</summary>
 
 **Who the player is.** The earlier request for a `--simulate --tag human` session was based on a wrong assumption and is withdrawn; the video route replaces it.
 
@@ -692,7 +694,75 @@ It cannot read phone or camera recordings of a screen or 320x240 footage, and 48
 Humans do **not** head for the emptiest sector (29-38% of headings, against 25% by chance), so the "emptiest wall" part of the opening that was [built and lost](#gruntorbit-round) is not what strong players do. What they do is reach a wall, stay far from the middle of the pack, and go round it, while killing grunts more slowly than the bot.
 **Caveats:** small n; one source is probably curated (hence the 0% deaths); deaths are inferred from video, not read from a HUD.
 
-**In progress (not a result).** A lab arm, "wall circuit", on branch `lab/grunt-wall`; results will go to `~/Code/robotron_data/mamelab/results/dec13/gruntwall/`. It is not in the current build.
+**What was built on it.** Two lab arms, both on single grunt waves and both lost or tied: [the wall circuit](#wall-circuit) (the measurements built directly) and [the herd rollout planner](#herd-rollout) (a model of the herd to plan the first seconds). Neither is in the current build.
+
+</details>
+
+<details>
+<summary><a id="wall-circuit"></a>❌ <b>Wall circuit</b>: the video measurements built into the bot; the circuit is safe, the run to the wall costs 0.1-0.6 more deaths a wave, and with G2's escape in front it only matches G2</summary>
+
+**The idea.** Build what the [video study](#video-study) measured: go to the top or bottom wall, run along it, circle the herd at about 250 px, fire steadily. Branch `lab/grunt-wall` (head `7e5edd4`; `engine/wall_circuit.py`, knobs `FSM_WALLC*`; tools `tools/mamelab/opening_measures.py` and `human_metrics.py`, which put the video measures on lab traces). Start-wave episodes W9/W19/W29/W39, ACT 4, 300 episodes per cell, seed 20261203, then a fresh seed 20261204.
+"Deaths saved" is base minus arm, positive is better. The reference is G2 plus the hulk no-fire knobs (`FSM_SWARM_EVADE=4 _R=150 _MODE=1 _H=8 _WAVE_NG=50`), which saves +0.23 / +0.21 / +0.34 on W19/29/39 and 0.00 on W9 ([the Dec 7 round](#gruntorbit-round), arm A).
+
+| arm | what it does | W19 | W29 | W39 |
+|---|---|---|---|---|
+| W0 | run to the wall, then the circuit, stock fire | −0.10 | −0.23 | −0.57 [−0.86, −0.28] |
+| W13 | heading held against the clearance planner, steady fire (reproduces the human movement shape) | −2.26 | −3.14 | −3.38 |
+| W15 | G2's escape first, then the circuit | +0.29 [+0.08, +0.49] | +0.18 [−0.04, +0.40] | +0.42 [+0.16, +0.70] |
+| W15, fresh seed | | +0.16 | +0.26 | +0.40 |
+| W15 against G2, paired | | +0.04 | −0.05 | +0.03 |
+
+W15 saves 0.00 on W9. Natural lab games at ACT 4 (327 pairs), W15: NET −0.0015 [−0.0070, +0.0037] (G2: −0.0003).
+
+- **The run to the wall is the blocker.** In W0, 38% of the W19 deaths happen in the run, all in the open field, about 183 px from the wall, 2.4 s after the spawn, with a grunt in front in 71%. The grunts are static for the first 17 ticks (1.1 s), then move about 4.3 px a tick against the player's 9.5 (13 diagonally). The clearance planner vetoes 47-54% of the run ticks, so the heading changes on most ticks.
+- **Moving like a human kills.** W13 reproduces the human shape (net 263 px in 3 s, net/path 0.74, against 187-192 px and 0.45-0.61 for humans) and loses 2.3-3.4 deaths a wave; it clears only 91 / 75 / 56% of the episodes (W19/29/39), and 92% die within 10 s. Limiting the planner's turn is as bad (W19 −1.96 and −1.49). A start delay of 30 or 45 ticks is neutral.
+- **The circuit itself is safe.** 16 circuit deaths per 100 episodes (4,470 circuit ticks), against 110 in G2's escape ticks. But it lasts only 47 ticks per start (the wall is lost or the standoff is reached), and tuning its gap, standoff and fire hold changes nothing.
+- **Steady fire changes nothing** (W10: −0.06 / −0.39). Suppressing FIREPLAN and FIRE_ALT costs 0.8-1.0 deaths a wave: the bot's fast fire matters.
+
+Opening measures on W19 (stock / G2 / W0 / W13 / strong players): lost a man within 10 s 86% / 75% / 79% / 92% / 0-44%; ticks within 50 px of a wall 5% / 20% / 25% / 26% / 36-52%; distance to the centroid at 5 s 166 / 194 / 275 / 260 / 250-255 px; circling after 5 s 73 / 54 / 62 / 100 / 164-167°.
+The bot can be made to look like the humans on the position measures, and it then dies more, not less.
+
+**Verdict.** Lost. The circuit works; the run to the wall is the blocker, and the only version that wins (W15) wins because of G2's escape, not the circuit (paired against G2 +0.04 / −0.05 / +0.03, no difference; rescues 0.5-0.8 an episode lower than base, as for G2).
+Knobs-off identity: 40 of 40 W19 and 39 of 39 W39 episodes identical; 433 unit tests pass. **Not merged to main** (branch `lab/grunt-wall`, kept local); it is to go in default-off, with a `BUILD_ID` bump, in the next round. Results: `~/Code/robotron_data/mamelab/results/dec13/gruntwall/` (`PROGRESS.md`); `docs/MAME_LAB.md` has a section.
+
+</details>
+
+<details>
+<summary><a id="herd-rollout"></a>⚪ <b>Herd rollout planner</b>: a model of the herd from the ROM rule predicts to 11-14 px at 30-40 ticks and fits the budget (2.5 ms); the result matches G2 (+0.2 to +0.4 deaths a wave) and does not beat it</summary>
+
+**The idea.** If the first seconds of a grunt wave are lost because the bot cannot see far enough ahead, give it a model of the herd and let it plan 40 ticks. Branch `lab/grunt-rollout` (head `b611675`, on top of `lab/grunt-wall`; `engine/herd_model.py`, `engine/herd_rollout.py`, knobs `FSM_ROLLOUT_*` and `FSM_WALLC_RUN=2/3`; tools `tools/mamelab/herd_validate.py` and `rollout_bench.py`). Same cells, seeds and reference as [the wall circuit](#wall-circuit).
+
+**The model** is the ROM grunt rule (robomame.asm `$39CD-$3A2B`, `$3A96`): each grunt steps 4 ROM px in x and y toward the player on its own countdown, and the delay is multiplied by 224/256 per grunt killed.
+
+| measure | model | static herd |
+|---|---|---|
+| position error at +30 ticks, median / p90 | 11 / 26 px | 40 / 67 px |
+| position error at +40 ticks, median / p90 | 14 / 28 px | 79 / 105 px |
+| centroid error | 2-4 px median | |
+
+Move probability per tick: 0.05 with no kills, 0.08 after 1-2, 0.22 after 6-9, about 0.29 after 15 or more. **The speed-up is driven by kills; there is no time ramp at the spawn.** Compute (beam 8, depth 8, 3-tick macro-moves): median 2.2-2.5 ms, p95 2.5-2.6 ms, max 3.4 ms a decision on one core, planner only. It fits the console budget.
+
+**Results** (deaths saved against base, 300 episodes, seed 20261203; `[95%]` where given):
+
+| arm | W9 | W19 | W29 | W39 |
+|---|---|---|---|---|
+| R19: G2's escape, rollout plays the first 40 ticks, then the circuit | +0.17 [+0.03, +0.31] | +0.39 [+0.21, +0.58] | +0.26 [+0.03, +0.49] | +0.32 [+0.07, +0.57] |
+| R19, fresh seed | +0.10 | +0.23 | +0.48 | +0.39 |
+| R19 against G2, paired | +0.17 | +0.12 | +0.05 | −0.06 |
+| R12: rollout for the whole wave, then the circuit | −0.01 | +0.29 | +0.35 | +0.44 |
+
+R19's rescues are 0.54-0.67 an episode lower than base (G2's loss, again). R12 fails W9 (economy −0.15). Natural lab games at ACT 4 (327 pairs), R19: NET +0.0014 [−0.0038, +0.0065]; deaths per wave on the waves ending in 9 −0.13 [−0.25, −0.01] (1.63 to 1.50).
+Died within 10 s on W19: stock 86%, G2 76%, R19 70%, R12 66% (strong players 0-44%); on W29: 92 / 89 / 78 / 80%.
+
+**Why it stops there.**
+- In 35 of 40 run-phase deaths the planner never saw an unavoidable contact, because it credited the bot's laser with the kill. In the lab the laser is slower than the model: with stock fire, the nearest in-lane grunt at 0-60 px is gone after 3 ticks 54% of the time (14% after 1 tick), and at 60-120 px 56% (31% after 1 tick). With no kill credit the planner sees the contact 3 or more ticks ahead in 60% of the cases, 8 or more in 45% (median 5.5 ticks).
+- Slower or shorter-range kill credit did not help: −0.15 to +0.09 on W19. Planning with the kill-driven speed-up: +0.01. Holding fire below 10 kills: −0.29. A fire-held dash of 40 ticks then G2: +0.26, the same as every other hybrid (rollout for 16 / 25 / 40 / 60 ticks: +0.26 / +0.28 / +0.39 / +0.27 on W19; G2 +0.23).
+- After the hand-back, 76% of the deaths are enforcer bullets at about 11 s. Blinding the clearance planner to grunts costs about 0.1 deaths; a stronger wall pull changes nothing.
+
+**Verdict.** Matches G2, does not beat it; the same 0.4-0.7 rescue loss; the whole-game result is null. **Not worth a console test.** Knobs-off identity: 40 of 40 W19 and 40 of 40 W39 episodes identical; 452 unit tests pass. **Not merged to main** (branch `lab/grunt-rollout`, kept local; merge default-off, with a `BUILD_ID` bump, next round).
+Results: `~/Code/robotron_data/mamelab/results/dec13/gruntrollout/` (`PROGRESS.md`).
+
+**What the two arms say together.** Five different grunt-wave openings (breakout, swarm evasion G2, orbit, wall circuit, herd rollout) end in the same place: 0.2-0.4 deaths saved per grunt wave, paid for in rescues, null over whole games, and net zero on the console for G2. The binding limit looks like firepower in the opening seconds, not prediction or path choice.
 
 </details>
 
@@ -1997,7 +2067,7 @@ accident.
 | ~~**Lower-delay capture on the console**~~ | Done Sep 23: the Magewell low-latency mode took the console from a mean of about 30 to about 39; the card's own cost is 16.9 ms, the floor for any card. | Closed |
 | ~~**Test the tick-scale fix on the console**~~ | Done Dec 4 and Dec 6 (40 games): the planner's threat step is now 0.996-1.002 of the real one, the choice changes on about 15% of ticks, and projectile deaths per wave do not move. Mean wave 37.1 against 41.7, no gain ([the result](#tickfix-console)). | Closed |
 | ~~**Swarm evasion (G2) on the console**~~ | Closed Dec 13: two `swarm2` sessions after the latch fix, net men +0.00 [−0.19, +0.20] a wave on the waves ending in 9 ([the verdict](#swarm2-verdict)). Earlier: saves 0.2-0.35 deaths on waves 19/29/39 in the lab but is NET-neutral there; console games reach waves 29 and 39 far more often. The first console session (Dec 7) did not test it: the wave latch never reset on the console ([the bug](#swarm-latch-bug), fixed in `4d57a28`). Default off. | Closed |
-| **An opening for the grunt waves modelled on what strong players do** | the operator's description (emptiest wall, shoot on the way, circle the herd, ignore hulks) was built and lost in the lab on Dec 7 ([the result](#gruntorbit-round)); the `human` recording idea was withdrawn Dec 13 . Instead, 19 openings by strong players were measured from video ([the study](#video-study)): reach a wall (80-100% on a wall at 5 s against the bot's 52%), stay about 250 px from the pack, circle it, shoot slower. A lab arm ("wall circuit", branch `lab/grunt-wall`) is in progress; no result yet. | **Unknown until the lab arm reports** |
+| ~~**An opening for the grunt waves modelled on what strong players do**~~ | the operator's description was built and lost in the lab on Dec 7 ([the result](#gruntorbit-round)); the `human` recording idea was withdrawn Dec 13. 19 openings by strong players were measured from video ([the study](#video-study)) and built two ways on Dec 13: a wall circuit ([result](#wall-circuit): the run to the wall kills, 0.1-0.6 more deaths a wave; with G2's escape in front it matches G2) and a herd rollout planner ([result](#herd-rollout): accurate model, matches G2). Five openings end at 0.2-0.4 deaths saved per grunt wave, paid in rescues; the binding limit looks like firepower in the opening seconds. Branches `lab/grunt-wall` and `lab/grunt-rollout` are kept local, to merge default-off next round. | Closed for now |
 | **Verify the wave counter past 99, and see whether deep games repeat** | One `base5` game very probably reached W104 with the counter stuck at 99 ([the game](#wave-104-game)); the fix in `r25-20261213` is untested on capture-card pixels. Next: plain `base6` sessions (no knobs, no `--visualize`, build `r25-20261213`, two requested, more welcome): a documented game past wave 100, and whether the deeper tail of Dec 10-13 repeats or was luck. | **A test, not an idea** |
 | **Grunt deaths on the deep brain waves** | Grunts are 12-29% of deaths on waves 25-40 in the lab (ACT 4), more as the waves deepen, and the missile knobs did not touch them. Not looked at yet. | **Low to moderate** |
 | ~~Re-run the wall-repulsion and open-space tests on the fixed farm~~ | Done Nov 13 on the MAME lab: four wall knobs, all lost ([the wall round](#wall-round-nov13)). | Closed |
