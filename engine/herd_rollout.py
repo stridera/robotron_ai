@@ -36,6 +36,7 @@ ROLL_RCOL = float(os.environ.get("FSM_ROLLOUT_RCOL", "34"))
 ROLL_RHULK = float(os.environ.get("FSM_ROLLOUT_RHULK", "42"))
 ROLL_KILLS = int(os.environ.get("FSM_ROLLOUT_KILLS", "2"))
 ROLL_RANGE = float(os.environ.get("FSM_ROLLOUT_RANGE", "330"))
+ROLL_NHITS = int(os.environ.get("FSM_ROLLOUT_NHITS", "1"))          # macro-moves of fire in a grunt's lane it takes to remove it in the model (the lab: ~50% within 5 ticks at 60-120 px)
 ROLL_KRANGE = float(os.environ.get("FSM_ROLLOUT_KRANGE", "130"))   # px: the modelled laser credits kills within this reach
 ROLL_LANE = float(os.environ.get("FSM_ROLLOUT_LANE", "18"))
 ROLL_W_WALL = float(os.environ.get("FSM_ROLLOUT_W_WALL", "3.0"))
@@ -135,6 +136,7 @@ class HerdRollout:
         Gx = g0[None, :, 0].copy()                           # (b, N)
         Gy = g0[None, :, 1].copy()
         alive = np.ones((1, N), bool)
+        hits = np.zeros((1, N), np.int8)                     # modelled laser hits taken (alive while < ROLL_NHITS)
         cost = np.zeros(1, np.float32)
         first = np.zeros((1, 2), np.int8)                    # first macro-move: (heading, fire)
         hist = np.zeros((1, 0), np.int8)                     # headings of each node's macro-moves so far
@@ -175,6 +177,7 @@ class HerdRollout:
             cx_ = Gx[ci]                                       # (c, N) copies
             cy_ = Gy[ci]
             ac = alive[ci]
+            hc = hits[ci]
             ar = np.arange(c)
             # kills are credited at the END of the macro-move (a shot takes ~2 ticks + flight time; the lab's stock fire
             # removes the nearest lane grunt within 3 ticks at 0-60 px, within 5-8 at 60-120 px) and only within KRANGE
@@ -225,7 +228,8 @@ class HerdRollout:
                     col |= ((ex * ex + ey * ey) < mv_[None, :, 4] ** 2).any(1)
                 tick += 1
             tick -= 0
-            ac &= ~kmask
+            hc += kmask
+            ac = hc < ROLL_NHITS
             # ---- scoring at the end of the macro
             dist = np.sqrt(dx * dx + dy * dy)                  # pre-move distances of the last tick (close enough)
             dist = np.where(ac, dist, 400.0)
@@ -262,6 +266,7 @@ class HerdRollout:
             sel = np.argpartition(ncost, B)[:B] if c > B else np.arange(c)
             hist = np.concatenate((hist[ci][sel], (ch[sel] + 1).astype(np.int8)[:, None]), axis=1)
             px_, py_, Gx, Gy, alive, cost, first = plx[sel], ply[sel], cx_[sel], cy_[sel], ac[sel], ncost[sel], nfirst[sel]
+            hits = hc[sel]
             prevh = (ch[sel] + 1).astype(np.int8)
         k = int(cost.argmin())
         h, f = int(first[k, 0]), int(first[k, 1])

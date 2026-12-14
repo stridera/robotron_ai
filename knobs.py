@@ -189,6 +189,7 @@ REGISTRY = OrderedDict([
     ("FSM_ROLLOUT_KILLS", ("2", "herd rollout: grunts the modelled laser removes per macro-move in the chosen lane (every other macro-move gets 2, the rest 1)")),
     ("FSM_ROLLOUT_RANGE", ("330", "herd rollout: px reach of the modelled laser")),
     ("FSM_ROLLOUT_KRANGE", ("130", "herd rollout: px within which the modelled laser credits a kill (credited at the end of the macro-move)")),
+    ("FSM_ROLLOUT_NHITS", ("1", "herd rollout: macro-moves of fire in a grunt's lane that remove it in the model (2 = slower, more cautious kill credit)")),
     ("FSM_ROLLOUT_LANE", ("18", "herd rollout: half width (px) of a fire lane")),
     ("FSM_ROLLOUT_W_WALL", ("3.0", "herd rollout cost: distance to the nearest top/bottom wall (all four with FSM_WALLC_SIDE=1), per macro-move, saturating at 160 px")),
     ("FSM_ROLLOUT_W_CEN", ("2.0", "herd rollout cost: shortfall of the distance to the grunt centroid below FSM_ROLLOUT_CEN")),
