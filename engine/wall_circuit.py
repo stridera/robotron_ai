@@ -50,6 +50,7 @@ import numpy as np
 
 from . import clearance_planner as cp
 from . import grunt_open as go
+from . import herd_rollout as hro
 
 WALLC = int(os.environ.get("FSM_WALLC", "0"))
 WALLC_SIDE = int(os.environ.get("FSM_WALLC_SIDE", "0"))
@@ -137,6 +138,7 @@ class WallCircuit:
         self.stats = stats
         self.done = False
         self.t_wave = 0
+        self.ro = hro.HerdRollout(stats)
         self.reset(True)
 
     def reset(self, new_wave=True):
@@ -157,6 +159,9 @@ class WallCircuit:
         self.since_pick = 0       # ticks since the run's heading was last chosen (RUNMODE=1)
         self.fo = 0               # held fire octant
         self.fage = 99
+        self.keep = 0             # rollout run: the fire it set survives FIRE_ALT (2) / everything (1) in the brain
+        self.age0 = self.t_wave if not new_wave else 0      # t_wave when this life's herd (re)started
+        self.ro.reset(new_wave)
 
     def _count(self, k, n=1):
         key = "bo_wall_" + k
@@ -167,6 +172,7 @@ class WallCircuit:
         """-> (mv, fr, acted). mv == 0 means 'stand still' (self.pause)."""
         self.pause = False
         self.fire_set = False
+        self.keep = 0
         n = len(grunts)
         if self.done or not wave_ok:
             return mv, fr, False
@@ -197,10 +203,19 @@ class WallCircuit:
             self._count("starts")
         self.age += 1
         w, dw = nearest_wall(px, py)
-        if self.phase == 1 and (dw <= WALLC_AT or self.age > A_MAX):
+        if self.phase == 1 and WALLC_RUN == 2:
+            if dw <= WALLC_AT and go.max_gap(px, py, grunts) >= WALLC_GAP:
+                self.phase, self.age = 2, 0
+                self._begin_circuit(px, py, grunts, w)
+                self._count("arrivals")
+        elif self.phase == 1 and WALLC_RUN != 3 and (dw <= WALLC_AT or self.age > A_MAX):
             self.phase, self.age = 2, 0
             self._begin_circuit(px, py, grunts, w)
             self._count("arrivals" if dw <= WALLC_AT else "a_timeouts")
+        if self.phase == 2 and WALLC_RUN == 2:
+            if dw > 120.0 or go.max_gap(px, py, grunts) < WALLC_GAP_KEEP:
+                self.phase, self.age = 1, 0                      # lost the wall / enclosed again: the rollout takes over
+                self._count("lost_wall" if dw > 120.0 else "yield_ticks")
         if self.phase == 2 and not WALLC_RUN:
             if dw > 120.0:
                 self.phase = 0                                   # lost the wall: wait for the escape to bring us back
@@ -209,6 +224,14 @@ class WallCircuit:
             if go.max_gap(px, py, grunts) < WALLC_GAP_KEEP:
                 self._count("yield_ticks")                       # enclosed again: the escape takes this tick
                 return mv, fr, False
+        if self.phase == 1 and WALLC_RUN >= 2:
+            h, f = self.ro.plan(px, py, grunts, hulks, others, self.t_wave - self.age0, side=bool(WALLC_SIDE))
+            self._count("a_ticks")
+            if hro.ROLL_FIRE and f:
+                fr = f
+                self.fire_set = True
+                self.keep = 2 if hro.ROLL_FIRE == 1 else 1
+            return h, fr, True
         if self.phase == 1:
             h = self._run_sim(px, py, others, grunts, hulks) if WALLC_RUNMODE == 1 else self._run_to_wall(px, py, grunts, hulks)
             self._count("a_ticks")

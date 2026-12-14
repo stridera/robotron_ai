@@ -706,15 +706,20 @@ class ChampionBrain:
             keep = go.BREAKOUT_FIRE >= 2 and self.breakout.mode == 1      # wall escape: the lane aim survives the planner
             if go.wcm.WALLC_KEEPFIRE and self.breakout.mode in (4, 5) and self.breakout.wc.fire_set:
                 keep = 2 if go.wcm.WALLC_KEEPFIRE == 2 else True           # wall circuit: held fire survives the planner
+            if self.breakout.mode == 4 and self.breakout.wc.keep and self.breakout.wc.fire_set:
+                keep = 2 if self.breakout.wc.keep == 2 else True           # rollout run: the planned fire survives the planner
+            sp_cp = sprites
+            if go.wcm.WALLC and go.wcm.WALLC_RUN >= 2 and go.wcm.hro.ROLL_VETO and self.breakout.mode == 4:
+                sp_cp = [s_ for s_ in sprites if s_[2] != "Grunt"]         # rollout run: the herd is the rollout's business
             f0 = fr
             if mv == 0 and self.breakout.mode == 5:
                 # wall circuit stands still: the planner is asked about the heading it would have run; it must agree
                 # (a safe heading = nothing forces a dodge), otherwise its dodge move replaces the stand
                 along = self.breakout.wc.along
-                mv_c, fr = clearance_search(sprites, along, fr, keep_fire=keep)
+                mv_c, fr = clearance_search(sp_cp, along, fr, keep_fire=keep)
                 mv = 0 if mv_c == along else mv_c
             else:
-                mv, fr = clearance_search(sprites, mv, fr, keep_fire=keep)
+                mv, fr = clearance_search(sp_cp, mv, fr, keep_fire=keep)
             if self.breakout.mode in (1, 3, 4, 5) and fr != f0:                  # lab counter: the planner moved the fire aim
                 self.save_stats["bo_fire_changed_m%d" % self.breakout.mode] = self.save_stats.get("bo_fire_changed_m%d" % self.breakout.mode, 0) + 1
             if keep:
