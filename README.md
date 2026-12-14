@@ -393,6 +393,18 @@ calibration alone stays in `logs/hardware_report/` so the next run finds it):
   icons update), which is why the window is that long. ~190 MB of RAM for
   the ring, ~4 MB of disk per death, at most `--max-deaths` windows.
 - `trace_summary.json` — counts, bytes, and any recording error.
+- `deep/` (round 25) — full-resolution PNG proof that a game went deep, so a
+  wave-100 game is never again known only from a log line. One frame ~2.5 s
+  into every newly accepted wave >= 90, the frame on which a wave >= 100 is
+  first accepted (`_first100`), and for any game that reached wave 80+ the
+  last frame with a readable HUD (`_final`) and the frame at game over
+  (`_gameover`). Named `<game>_w<wave>_s<score>_<kind>.png`; at most 400 files per
+  session; written by a background thread, so it cannot stall the decision loop.
+  Next to the wave log, `hud_waves_raw.jsonl` holds the raw, un-debounced wave
+  reads (with the x-span of every glyph in the wave strip) whenever the accepted
+  wave is >= 90 or a read was refused, and the console prints
+  `[hud] REJECTED wave read N` when three agreeing reads are refused
+  as out of window (once per 30 s).
 
 Analyse a returned folder with:
 

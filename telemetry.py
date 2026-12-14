@@ -184,6 +184,149 @@ class ReversalEstimator:
                     unresolved=self.unresolved, histogram=hist)
 
 
+class DeepProof:
+    """Visual proof that a game went deep (round 25).
+
+    One console game reached wave 104 while the HUD log said 99, and the only
+    picture of that stretch was a half-drawn wave strip. This keeps full-
+    resolution PNGs in <session>/deep/ so a deep game always leaves evidence,
+    whatever the OCR made of it:
+      * a couple of seconds into every newly accepted wave >= DEEP_WAVE (the
+        HUD is fully drawn by then);
+      * the very frame on which a wave >= 100 is first accepted, per game;
+      * at game over for a game that reached >= FINAL_MIN_WAVE: the last
+        frame that read a valid HUD (the true last picture of the HUD) and
+        the frame at game over.
+    Saving never touches the decision loop's time: frames are copied and
+    queued to a daemon writer thread (bounded queue; a full queue drops the
+    save rather than waiting), and the total is capped at MAX_FILES.
+    Files: <game>_w<WAVE>_s<score>_<kind>.png, kind in wave/first100/final/
+    gameover."""
+
+    DEEP_WAVE = 90
+    FINAL_MIN_WAVE = 80
+    DELAY_S = 2.5
+    MAX_FILES = 400
+    KEEP_EVERY_S = 2.0
+
+    def __init__(self, out_dir, writer=None, clock=time.time,
+                 max_files=None):
+        self.dir = os.path.join(out_dir, "deep")
+        self.clock = clock
+        self.max_files = self.MAX_FILES if max_files is None else max_files
+        self.saved = 0
+        self.dropped = 0
+        self._names = set()
+        self._pending = []          # (due, game, wave, score)
+        self._now = []              # (game, wave, score, kind): save next frame
+        self._cur = {}              # game -> (wave, score) last accepted
+        self._last_good = None      # (frame, game, wave, score)
+        self._last_keep = -1e9
+        self._final = None          # (game, wave, score) awaiting a frame
+        self._q = None
+        self._write = writer
+        self._thread = None
+
+    # -- events from the bookkeeper (wired in cli.py) -------------------
+    def note_event(self, kind, **kw):
+        t = self.clock()
+        if kind == 'wave_start':
+            self._cur[kw['game']] = (kw['wave'], kw.get('score', 0))
+        elif kind == 'deep_wave':
+            self._pending.append((t + self.DELAY_S, kw['game'], kw['wave'],
+                                  kw.get('score', 0)))
+            if kw.get('first100'):
+                self._now.append((kw['game'], kw['wave'], kw.get('score', 0),
+                                  'first100'))
+        elif kind == 'game_over':
+            if (kw.get('wave') or 0) >= self.FINAL_MIN_WAVE:
+                self._final = (kw.get('game'), kw['wave'], kw.get('score', 0))
+
+    # -- one call per HUD tick, with the frame that tick read ----------
+    def on_frame(self, frame, reading=None):
+        if frame is None:
+            return
+        t = self.clock()
+        for game, wave, score, kind in self._now:
+            self._save(frame, game, wave, score, kind)
+        self._now = []
+        if self._pending and self._pending[0][0] <= t:
+            due = [p for p in self._pending if p[0] <= t]
+            self._pending = [p for p in self._pending if p[0] > t]
+            for _, game, wave, score in due:
+                self._save(frame, game, wave, score, 'wave')
+        # Remember a recent frame with a valid HUD from a deep game.
+        if reading is not None and (reading.get('wave') is not None
+                                    or reading.get('score') is not None) \
+                and t - self._last_keep >= self.KEEP_EVERY_S:
+            best = max(self._cur.values(), default=None)
+            game = max(self._cur, key=lambda g: self._cur[g][0], default=None)
+            if best and best[0] >= self.FINAL_MIN_WAVE:
+                self._last_keep = t
+                self._last_good = (frame.copy(), game, best[0], best[1])
+        if self._final is not None:
+            game, wave, score = self._final
+            self._final = None
+            if self._last_good is not None:
+                lf, lg, lw, ls = self._last_good
+                self._save(lf, game or lg, wave, score, 'final', copy=False)
+            self._save(frame, game, wave, score, 'gameover')
+
+    def _save(self, frame, game, wave, score, kind, copy=True):
+        name = f"{game}_w{int(wave):03d}_s{int(score)}_{kind}.png"
+        if name in self._names:
+            return
+        if self.saved >= self.max_files:
+            self.dropped += 1
+            return
+        self._names.add(name)
+        self.saved += 1
+        self._submit(os.path.join(self.dir, name),
+                     frame.copy() if copy else frame)
+
+    # -- async writer ----------------------------------------------------
+    def _submit(self, path, frame):
+        if self._write is not None and self._thread is None \
+                and self._q is None:
+            self._write(path, frame)            # injected (tests): inline
+            return
+        if self._q is None:
+            import queue
+            import threading
+            self._q = queue.Queue(maxsize=16)
+            self._thread = threading.Thread(target=self._loop, daemon=True)
+            self._thread.start()
+        try:
+            self._q.put_nowait((path, frame))
+        except Exception:
+            self.dropped += 1
+            self.saved -= 1
+
+    def _loop(self):
+        import cv2
+        while True:
+            item = self._q.get()
+            if item is None:
+                return
+            path, frame = item
+            try:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                cv2.imwrite(path, frame, [cv2.IMWRITE_PNG_COMPRESSION, 3])
+            except Exception:
+                pass
+
+    def close(self, timeout=10.0):
+        if self._q is not None and self._thread is not None:
+            try:
+                self._q.put_nowait(None)
+            except Exception:
+                return
+            self._thread.join(timeout)
+
+    def stats(self):
+        return dict(saved=self.saved, dropped=self.dropped, dir="deep")
+
+
 class HardwareTelemetry:
     """Collects everything; call the hooks from the vision loop, then
     finalize() (also safe on Ctrl+C via the harness's finally)."""
@@ -222,6 +365,7 @@ class HardwareTelemetry:
         self.hud_conf = []
         self.games = []
         self._frames_saved = dict.fromkeys(self.SAMPLE_FRAMES, False)
+        self.deep = DeepProof(self.out)
         self._finalized = False
         self._last_save = time.time()
 
@@ -279,6 +423,7 @@ class HardwareTelemetry:
 
     def hud(self, reading, frame):
         self.hud_reads += 1
+        self.deep.on_frame(frame, reading)
         if reading['score'] is not None or reading['wave'] is not None:
             self.hud_valid += 1
             if reading['conf']:
@@ -386,6 +531,7 @@ class HardwareTelemetry:
                 "conf_p50": hc[len(hc) // 2] if hc else None,
             },
             "games": self.games,
+            "deep_frames": self.deep.stats(),
             "ticks": self.ticks,
         }
 
@@ -430,6 +576,7 @@ class HardwareTelemetry:
         if self._finalized:
             return
         self._finalized = True
+        self.deep.close()
         self.save_calibration(player_lead)
         if capture_stats:
             self.capture_stats = capture_stats

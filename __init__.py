@@ -8,4 +8,4 @@ Entry point: `python -m robotron_ai` (see cli.py) or `robotron_ai.cli.main()`.
 """
 __version__ = "1.0.0"
 # Ties a console session (report.json, console banner) to a build when installed from a ZIP with no git.
-BUILD_ID = "r24-20261207"
+BUILD_ID = "r25-20261213"

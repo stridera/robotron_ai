@@ -457,6 +457,7 @@ def main(argv=None) -> None:
                                                       "hud_waves.jsonl")
 
                     def _ev(kind, **kw):
+                        telemetry.deep.note_event(kind, **kw)
                         if kind == 'game_over':
                             telemetry.game_over(**kw)
                         if kind == 'wave_end':
