@@ -52,6 +52,9 @@ ROLL_STICK = float(os.environ.get("FSM_ROLLOUT_STICK", "0"))        # extra cost
 ROLL_W_CORNER = float(os.environ.get("FSM_ROLLOUT_W_CORNER", "2.0"))
 ROLL_PSCALE = float(os.environ.get("FSM_ROLLOUT_PSCALE", "1.0"))
 ROLL_FIRE = int(os.environ.get("FSM_ROLLOUT_FIRE", "1"))      # 0 stock fire, 1 planned fire (kept against FIRE_ALT), 2 kept against everything
+ROLL_KP = int(os.environ.get("FSM_ROLLOUT_KP", "0"))              # 1: the modelled grunt speed follows the KILLS so far (+ the modelled kills), not the wave age
+ROLL_HOLD = int(os.environ.get("FSM_ROLLOUT_HOLD", "0"))          # with KP: below this many kills the rollout fires only along its own heading at a grunt within HRANGE (0 = off)
+ROLL_HRANGE = float(os.environ.get("FSM_ROLLOUT_HRANGE", "100"))
 ROLL_VETO = int(os.environ.get("FSM_ROLLOUT_VETO", "0"))      # 0 the clearance planner sees everything, 1 it does not see grunts, 2 it does not see them during the first FSM_ROLLOUT_VETO_AGE ticks of the wave
 ROLL_VETO_AGE = int(os.environ.get("FSM_ROLLOUT_VETO_AGE", "20"))
 ROLL_TIME = int(os.environ.get("FSM_ROLLOUT_TIME", "0"))      # 1: record the decision wall time (lab only)
@@ -92,21 +95,21 @@ class HerdRollout:
         self.stats[key] = self.stats.get(key, 0) + n
 
     # ---------------------------------------------------------------------------------------------
-    def plan(self, px, py, grunts, hulks, others, age, side=False, hand_walls=None):
+    def plan(self, px, py, grunts, hulks, others, age, side=False, kills=0):
         """-> (heading 1..8, fire 1..8 or 0). grunts: [(x, y)]; hulks: [(x, y)]; others: planner sprites for the other
         movers (name, x, y, vx, vy as in grunt_open: s[0], s[1], s[2], s[3], s[4]); age: ticks since the first
         full-herd tick of the wave."""
         t0 = time.perf_counter() if ROLL_TIME else 0.0
-        self.trk.update(np.array(grunts, np.float32).reshape(-1, 2))
+        self.trk.update(np.array(grunts, np.float32).reshape(-1, 2), learn=(not ROLL_KP) or kills >= 12)
         self.t += 1
-        out = self._search(px, py, grunts, hulks, others, age, side)
+        out = self._search(px, py, grunts, hulks, others, age, side, kills)
         if ROLL_TIME:
             self.times.append(time.perf_counter() - t0)
             self._count("plan_us", int((time.perf_counter() - t0) * 1e6))
         self._count("plans")
         return out
 
-    def _search(self, px, py, grunts, hulks, others, age, side):
+    def _search(self, px, py, grunts, hulks, others, age, side, kills0=0):
         M, D, B = ROLL_M, ROLL_D, ROLL_B
         g0 = np.array(grunts, np.float32).reshape(-1, 2)
         N = len(g0)
@@ -116,6 +119,8 @@ class HerdRollout:
         # per-tick move probability along the horizon
         pt = hm.p_at(age + 1 + np.arange(M * D), p_ss) if age < hm.RAMP_AGE[-1] + M * D else np.full(M * D, p_ss, np.float32)
         pt = pt.astype(np.float32)
+        if ROLL_KP:                                          # speed by kills: only the 'static' ticks stay age-gated
+            pt = (age + 1 + np.arange(M * D) > hm.STATIC_TICKS).astype(np.float32)
         # other movers on their tracked velocity: (x, y, vx, vy, radius)
         mov = []
         for s in others:
@@ -137,6 +142,7 @@ class HerdRollout:
         Gx = g0[None, :, 0].copy()                           # (b, N)
         Gy = g0[None, :, 1].copy()
         alive = np.ones((1, N), bool)
+        kcum = np.zeros(1, np.float32)                       # modelled kills so far per node (on top of kills0)
         hits = np.zeros((1, N), np.int8)                     # modelled laser hits taken (alive while < ROLL_NHITS)
         cost = np.zeros(1, np.float32)
         first = np.zeros((1, 2), np.int8)                    # first macro-move: (heading, fire)
@@ -175,6 +181,11 @@ class HerdRollout:
             best_l = lane_w.argmax(1)                         # (b,)
             fl = np.where(lane_w[ci, ch] > 0, ch, best_l[ci])  # (c,) lane: the macro's own heading when it holds a grunt
             fl_has = lane_w[ci, fl] > 0
+            if ROLL_KP and ROLL_HOLD:                          # herd still slow: fire only to clear the way ahead
+                hold_c = (kills0 + kcum[ci]) < ROLL_HOLD
+                own_ok = (lane_w[ci, ch] > 0) & (near_al[ci, ch] <= ROLL_HRANGE)
+                fl = np.where(hold_c, ch, fl)
+                fl_has = np.where(hold_c, own_ok, fl_has)
             cx_ = Gx[ci]                                       # (c, N) copies
             cy_ = Gy[ci]
             ac = alive[ci]
@@ -199,6 +210,8 @@ class HerdRollout:
             plx = px_[ci]
             ply = py_[ci]
             col = np.zeros(c, bool)
+            if ROLL_KP:
+                pkc = hm.p_kills(kills0 + kcum[ci], p_ss)[:, None]       # (c, 1) herd speed of each node's kill count
             colw = np.zeros(c, bool)
             if ROLL_WORST and lvl == 0:
                 wx, wy = cx_.copy(), cy_.copy()
@@ -219,7 +232,7 @@ class HerdRollout:
                 ax = np.abs(dx)
                 ay = np.abs(dy)
                 col |= ((ax < RC) & (ay < RC) & ac).any(1)
-                p = pt[tick]
+                p = pt[tick] * pkc if ROLL_KP else pt[tick]
                 cx_ += (p * sxs) * np.sign(dx) * (ax > hm.DEAD_X)
                 cy_ += (p * sys_) * np.sign(dy) * (ay > hm.DEAD_Y)
                 if len(mv_):                                   # other movers: constant velocity, circle test
@@ -230,6 +243,7 @@ class HerdRollout:
                 tick += 1
             tick -= 0
             hc += kmask
+            kc = kcum[ci] + kills
             ac = hc < ROLL_NHITS
             # ---- scoring at the end of the macro
             dist = np.sqrt(dx * dx + dy * dy)                  # pre-move distances of the last tick (close enough)
@@ -268,6 +282,7 @@ class HerdRollout:
             hist = np.concatenate((hist[ci][sel], (ch[sel] + 1).astype(np.int8)[:, None]), axis=1)
             px_, py_, Gx, Gy, alive, cost, first = plx[sel], ply[sel], cx_[sel], cy_[sel], ac[sel], ncost[sel], nfirst[sel]
             hits = hc[sel]
+            kcum = kc[sel]
             prevh = (ch[sel] + 1).astype(np.int8)
         k = int(cost.argmin())
         h, f = int(first[k, 0]), int(first[k, 1])

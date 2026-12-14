@@ -26,6 +26,19 @@ RAMP_AGE = (0.0, 5.0, 7.0, 16.0, 24.0, 28.0)
 RAMP_P = (0.0, 0.0, 0.05, 0.08, 0.20, 1.0)       # last entry = "steady" (multiplier of the steady p)
 
 
+# The speed ramp of a fresh herd is the KILL speed-up, not an age ramp (lab traces, W19/W29: p(move) by grunts killed so far,
+# ticks >= 6: 0 kills 0.05, 1-2 kills 0.077, 3-5 0.10-0.13, 6-9 0.22, 10-14 0.27, then 0.28-0.30; ROM $3A96: the countdown
+# range shrinks by 224/256 per kill down to a floor). Static for the first 5 ticks of a life.
+KILL_X = (0.0, 1.0, 3.0, 6.0, 10.0, 15.0)
+KILL_Y = (0.05, 0.077, 0.115, 0.22, 0.27, 0.29)
+STATIC_TICKS = 5
+
+
+def p_kills(kills, p_ss=P_SS):
+    """Per-tick move probability after `kills` grunts have been killed (scalar or array), scaled so the plateau is p_ss."""
+    return np.interp(np.asarray(kills, dtype=np.float32), KILL_X, KILL_Y).astype(np.float32) * np.float32(p_ss / KILL_Y[-1])
+
+
 def p_at(age, p_ss=P_SS):
     """Move probability per tick at `age` ticks after the first full-herd tick (scalar or array)."""
     a = np.asarray(age, dtype=np.float32)
@@ -71,15 +84,16 @@ class Tracker:
         self.n_obs = 0
         self.vel = None
 
-    def update(self, g):
-        """g: (N,2) current grunt positions (lab px). Advances the age and refines p."""
+    def update(self, g, learn=True):
+        """g: (N,2) current grunt positions (lab px). Advances the age and refines p (only when `learn`: the plateau
+        estimate must not be fed by a herd that has not been sped up by kills yet)."""
         g = np.asarray(g, dtype=np.float32).reshape(-1, 2)
         if self.prev is not None and len(g) and len(self.prev):
             d = np.hypot(self.prev[:, None, 0] - g[None, :, 0], self.prev[:, None, 1] - g[None, :, 1])
             j = d.argmin(1)
             dm = d[np.arange(len(self.prev)), j]
             ok = dm < 16.0
-            if ok.sum() >= 8 and self.age >= RAMP_AGE[-1]:
+            if learn and ok.sum() >= 8 and self.age >= RAMP_AGE[-1]:
                 moved = (dm[ok] > 4.0).mean()
                 self.p = 0.85 * self.p + 0.15 * float(moved)
                 self.n_obs += 1

@@ -138,6 +138,7 @@ class WallCircuit:
         self.stats = stats
         self.done = False
         self.t_wave = 0
+        self.nmax = 0
         self.ro = hro.HerdRollout(stats)
         self.reset(True)
 
@@ -155,6 +156,7 @@ class WallCircuit:
         self.pause = False        # the last step() asked for the neutral stick
         self.along = 0            # heading that would have been taken (for the planner check of a pause)
         self.fire_set = False     # the last step() set the fire direction (brain: keep_fire)
+        self.nmax = self.nmax if not new_wave else 0       # most grunts seen this wave (kills so far = nmax - now); a death keeps it
         self.t_wave = self.t_wave if not new_wave else 0   # decision ticks since the wave's first swarm tick (a death keeps it)
         self.since_pick = 0       # ticks since the run's heading was last chosen (RUNMODE=1)
         self.fo = 0               # held fire octant
@@ -187,6 +189,7 @@ class WallCircuit:
             return mv, fr, False
         self.lo = 0
         self.t_wave += 1
+        self.nmax = max(self.nmax, n)
         # RUN=0 behaviour (circuit only, escape left to the stock FSM / swarm evade): always with RUN=0, and with RUN=2 once
         # FSM_ROLLOUT_AGE ticks of the wave have passed (the rollout only plays the static opening)
         run0 = (not WALLC_RUN) or (WALLC_RUN == 2 and hro.ROLL_AGE > 0 and self.t_wave - self.age0 > hro.ROLL_AGE)
@@ -234,11 +237,11 @@ class WallCircuit:
                 return mv, fr, False
         if self.phase == 1 and WALLC_RUN >= 2:
             age = self.t_wave - self.age0
-            h, f = self.ro.plan(px, py, grunts, hulks, others, age, side=bool(WALLC_SIDE))
+            h, f = self.ro.plan(px, py, grunts, hulks, others, age, side=bool(WALLC_SIDE), kills=self.nmax - n)
             self.blind = hro.ROLL_VETO == 1 or (hro.ROLL_VETO == 2 and age <= hro.ROLL_VETO_AGE)
             self._count("a_ticks")
-            if hro.ROLL_FIRE and f:
-                fr = f
+            if hro.ROLL_FIRE and (f or (hro.ROLL_KP and hro.ROLL_HOLD and self.nmax - n < hro.ROLL_HOLD)):
+                fr = f                                           # 0 = hold fire (the herd is still slow: every kill speeds it up)
                 self.fire_set = True
                 self.keep = 2 if hro.ROLL_FIRE == 1 else 1
             return h, fr, True
