@@ -36,6 +36,7 @@ ROLL_RCOL = float(os.environ.get("FSM_ROLLOUT_RCOL", "34"))
 ROLL_RHULK = float(os.environ.get("FSM_ROLLOUT_RHULK", "42"))
 ROLL_KILLS = int(os.environ.get("FSM_ROLLOUT_KILLS", "2"))
 ROLL_RANGE = float(os.environ.get("FSM_ROLLOUT_RANGE", "330"))
+ROLL_KRANGE = float(os.environ.get("FSM_ROLLOUT_KRANGE", "130"))   # px: the modelled laser credits kills within this reach
 ROLL_LANE = float(os.environ.get("FSM_ROLLOUT_LANE", "18"))
 ROLL_W_WALL = float(os.environ.get("FSM_ROLLOUT_W_WALL", "3.0"))
 ROLL_W_CEN = float(os.environ.get("FSM_ROLLOUT_W_CEN", "2.0"))
@@ -175,15 +176,20 @@ class HerdRollout:
             cy_ = Gy[ci]
             ac = alive[ci]
             ar = np.arange(c)
-            kills = fl_has.astype(np.float32)
+            # kills are credited at the END of the macro-move (a shot takes ~2 ticks + flight time; the lab's stock fire
+            # removes the nearest lane grunt within 3 ticks at 0-60 px, within 5-8 at 60-120 px) and only within KRANGE
+            kmask = np.zeros_like(ac)
+            kills = np.zeros(c, np.float32)
             if ROLL_KILLS >= 1:
                 k1 = near_idx[ci, fl]
-                ac[ar[fl_has], k1[fl_has]] = False
+                ok1 = fl_has & (near_al[ci, fl] <= ROLL_KRANGE)
+                kmask[ar[ok1], k1[ok1]] = True
+                kills += ok1
             if ROLL_KILLS >= 2 and (lvl % 2 == 0):
-                alm2 = np.where(ac, alm[ci, :, fl], 1e9)       # (c, N)
+                alm2 = np.where(ac & ~kmask, alm[ci, :, fl], 1e9)       # (c, N)
                 k2 = alm2.argmin(1)
-                m2 = fl_has & (alm2[ar, k2] < 1e8)
-                ac[ar[m2], k2[m2]] = False
+                m2 = fl_has & (alm2[ar, k2] <= ROLL_KRANGE)
+                kmask[ar[m2], k2[m2]] = True
                 kills += m2
             # ---- player path of the macro and the herd response
             plx = px_[ci]
@@ -219,6 +225,7 @@ class HerdRollout:
                     col |= ((ex * ex + ey * ey) < mv_[None, :, 4] ** 2).any(1)
                 tick += 1
             tick -= 0
+            ac &= ~kmask
             # ---- scoring at the end of the macro
             dist = np.sqrt(dx * dx + dy * dy)                  # pre-move distances of the last tick (close enough)
             dist = np.where(ac, dist, 400.0)
