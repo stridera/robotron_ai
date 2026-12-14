@@ -25,6 +25,12 @@ grunts remain:
   veto     the planner always runs after the circuit. FSM_WALLC_DEV / _DEV_B (default 8 = unlimited) limit how many compass
            steps its move may turn away from the circuit's heading in the run to the wall / in the circuit: a larger turn
            is replaced by the heading itself (counted), so the planner can only nudge, not reverse, the committed run.
+  sim run  FSM_WALLC_RUNMODE=1: the run to the wall picks its heading (all 8 headings with SIDE=1, else the six that leave
+           the horizontal) by a contact simulation over FSM_WALLC_H ticks instead of the static corridor cost: the player
+           runs the heading at the planner's step, the grunts stand still for the first FSM_WALLC_STATIC ticks of the
+           wave (measured in the lab: they do not move for ~1.1 s) and then chase at FSM_WALLC_VG px/tick (their measured
+           speed once the tracker reports one); the score is the smooth contact count within 26 px plus a charge for the
+           distance still to go to a wall. Same hold and re-pick rules.
   no run   FSM_WALLC_RUN=0: no run to the wall at all; the stock FSM / FSM_SWARM_EVADE (G2) does the escape and the circuit
            starts only once the player is within FSM_WALLC_AT of a wall with the pack on one side (largest angular gap between
            the grunts within 250 px >= FSM_WALLC_GAP degrees, default 100); a running circuit yields to the escape again when
@@ -40,6 +46,9 @@ from __future__ import annotations
 import math
 import os
 
+import numpy as np
+
+from . import clearance_planner as cp
 from . import grunt_open as go
 
 WALLC = int(os.environ.get("FSM_WALLC", "0"))
@@ -52,6 +61,10 @@ WALLC_D = float(os.environ.get("FSM_WALLC_D", "250"))
 WALLC_FIRE = int(os.environ.get("FSM_WALLC_FIRE", "0"))
 WALLC_FIRE_N = int(os.environ.get("FSM_WALLC_FIRE_N", "3"))
 WALLC_KEEPFIRE = int(os.environ.get("FSM_WALLC_KEEPFIRE", "0"))
+WALLC_RUNMODE = int(os.environ.get("FSM_WALLC_RUNMODE", "0"))
+WALLC_H = int(os.environ.get("FSM_WALLC_H", "24"))
+WALLC_STATIC = int(os.environ.get("FSM_WALLC_STATIC", "16"))
+WALLC_VG = float(os.environ.get("FSM_WALLC_VG", "4.5"))
 WALLC_RUN = int(os.environ.get("FSM_WALLC_RUN", "1"))
 WALLC_GAP = float(os.environ.get("FSM_WALLC_GAP", "100"))
 WALLC_GAP_KEEP = float(os.environ.get("FSM_WALLC_GAP_KEEP", "60"))
@@ -123,6 +136,7 @@ class WallCircuit:
     def __init__(self, stats):
         self.stats = stats
         self.done = False
+        self.t_wave = 0
         self.reset(True)
 
     def reset(self, new_wave=True):
@@ -139,6 +153,8 @@ class WallCircuit:
         self.pause = False        # the last step() asked for the neutral stick
         self.along = 0            # heading that would have been taken (for the planner check of a pause)
         self.fire_set = False     # the last step() set the fire direction (brain: keep_fire)
+        self.t_wave = self.t_wave if not new_wave else 0   # decision ticks since the wave's first swarm tick (a death keeps it)
+        self.since_pick = 0       # ticks since the run's heading was last chosen (RUNMODE=1)
         self.fo = 0               # held fire octant
         self.fage = 99
 
@@ -162,6 +178,7 @@ class WallCircuit:
                 self.phase, self.done = 0, True
             return mv, fr, False
         self.lo = 0
+        self.t_wave += 1
         if self.phase == 0 and not WALLC_RUN:
             w, dw = nearest_wall(px, py)
             if dw > WALLC_AT or go.max_gap(px, py, grunts) < WALLC_GAP:
@@ -193,7 +210,7 @@ class WallCircuit:
                 self._count("yield_ticks")                       # enclosed again: the escape takes this tick
                 return mv, fr, False
         if self.phase == 1:
-            h = self._run_to_wall(px, py, grunts, hulks)
+            h = self._run_sim(px, py, others, grunts, hulks) if WALLC_RUNMODE == 1 else self._run_to_wall(px, py, grunts, hulks)
             self._count("a_ticks")
             if WALLC_FIRE >= 2 or go.lane_grunt(px, py, h, grunts):
                 fr = h
@@ -236,6 +253,49 @@ class WallCircuit:
                     self._count("a_repicks")
                 self.h = h
         return self.h
+
+    def _run_sim(self, px, py, others, grunts, hulks):
+        """Heading by simulated contacts (see the module doc, 'sim run'); held for WALLC_HOLD ticks unless it turns unsafe."""
+        cand = (1, 2, 3, 4, 5, 6, 7, 8) if WALLC_SIDE else (8, 1, 2, 6, 5, 4)
+        self.since_pick += 1
+        if self.h and self.since_pick < max(WALLC_HOLD, 1):
+            return self.h
+        thr = [(s_[0], s_[1], s_[2], math.hypot(s_[3], s_[4]) if len(s_) > 4 else 0.0) for s_ in others if s_[2] in ("Grunt", "Hulk")]
+        if not thr:
+            return self.h or cand[0]
+        tx0 = np.array([t[0] for t in thr])
+        ty0 = np.array([t[1] for t in thr])
+        isg = np.array([t[2] == "Grunt" for t in thr])
+        vel = np.array([t[3] for t in thr])
+        moving = float(np.median(vel[isg])) > 1.0 if isg.any() else False
+        static = 0 if moving else max(0, WALLC_STATIC - self.t_wave)
+        spd = np.where(isg, WALLC_VG, 1.5)
+        H = WALLC_H
+        best, bh = None, 0
+        for h in cand:
+            dx, dy = cp.DXY[h]
+            ppx, ppy = px, py
+            tx, ty = tx0.copy(), ty0.copy()
+            risk = 0.0
+            for t in range(H):
+                ppx = min(go.PX_MAX, max(go.PX_MIN, ppx + dx))
+                ppy = min(go.PY_MAX, max(go.PY_MIN, ppy + dy))
+                if t >= static:
+                    ax, ay = ppx - tx, ppy - ty
+                    dist = np.sqrt(ax * ax + ay * ay) + 1e-6
+                    k = np.minimum(spd, dist) / dist
+                    tx, ty = tx + ax * k, ty + ay * k
+                dist = np.sqrt((ppx - tx) ** 2 + (ppy - ty) ** 2)
+                risk += float((1.0 / (1.0 + np.exp((dist - 26.0) / 6.0))).sum())
+            rem = min(ppy - go.PY_MIN, go.PY_MAX - ppy, ppx - go.PX_MIN, go.PX_MAX - ppx) if WALLC_SIDE else min(ppy - go.PY_MIN, go.PY_MAX - ppy)
+            score = risk + 2.0 * min(rem, 250.0) / 250.0 + (0.4 * go._angdist(h, self.h) if self.h else 0.0)
+            if best is None or score < best:
+                best, bh = score, h
+        if self.h and bh != self.h:
+            self._count("a_repicks")
+        self.h = bh
+        self.since_pick = 0
+        return bh
 
     def _circuit(self, px, py, grunts, hulks):
         n = len(grunts)

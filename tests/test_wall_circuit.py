@@ -28,7 +28,7 @@ def cluster(n, cx, cy, r=25.0):
 
 def _off():
     wc.configure(WALLC=0, WALLC_SIDE=0, WALLC_DELAY=0, WALLC_HOLD=4, WALLC_AT=35.0, WALLC_INSET=25.0, WALLC_D=250.0,
-                 WALLC_FIRE=0, WALLC_FIRE_N=3, WALLC_KEEPFIRE=0, WALLC_DEV=8, WALLC_DEV_B=8, WALLC_RUN=1, WALLC_GAP=100.0, WALLC_GAP_KEEP=60.0, WALLC_K=10, WALLC_WAVE_NG=50)
+                 WALLC_FIRE=0, WALLC_FIRE_N=3, WALLC_KEEPFIRE=0, WALLC_DEV=8, WALLC_DEV_B=8, WALLC_RUN=1, WALLC_RUNMODE=0, WALLC_H=24, WALLC_STATIC=16, WALLC_VG=4.5, WALLC_GAP=100.0, WALLC_GAP_KEEP=60.0, WALLC_K=10, WALLC_WAVE_NG=50)
 
 
 class WallCircuitTest(unittest.TestCase):
@@ -253,6 +253,24 @@ class WallCircuitTest(unittest.TestCase):
             self.assertEqual(bo.stats["bo_wall_lost_wall"], 1)
         finally:
             go.configure(SWARM_EVADE=0, SWARM_EVADE_R=110.0, SWARM_EVADE_WAVE_NG=0)
+
+    def test_sim_run_picks_a_clear_heading_and_holds_it(self):
+        wc.configure(WALLC_RUNMODE=1, WALLC_SIDE=1)
+        full = ring(70, 100)
+        gap = [s for s in full if not (-20.0 < math.degrees(math.atan2(s[1] - 246.0, s[0] - 332.0)) < 20.0)]
+        gap = [s for s in gap if True]
+        self.pre(332.0, 246.0, full + full[:1])                       # latch
+        bo = go.Breakout()
+        bo.pre(332.0, 246.0, full, 7, 4)
+        bo.reset(new_wave=False)
+        blocked_all_but_east = [s for s in full if not (-25.0 < math.degrees(math.atan2(s[1] - 246.0, s[0] - 332.0)) < 25.0)] \
+            + [(332.0, 246.0 + 60.0, "Grunt", 0.0, 0.0), (332.0, 246.0 - 60.0, "Grunt", 0.0, 0.0)]
+        mv, fr = bo.pre(332.0, 246.0, blocked_all_but_east + full[:60], 7, 4)
+        self.assertEqual(bo.mode, 4)
+        first = mv
+        for _ in range(wc.WALLC_HOLD - 1):
+            m, _ = bo.pre(332.0, 246.0, blocked_all_but_east + full[:60], 7, 4)
+            self.assertEqual(m, first)
 
     def test_brain_end_to_end(self):
         sprites = [P] + ring(35, 100)
