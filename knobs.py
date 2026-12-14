@@ -196,6 +196,7 @@ REGISTRY = OrderedDict([
     ("FSM_ROLLOUT_W_DEN", ("0.25", "herd rollout cost: grunts within 80 px")),
     ("FSM_ROLLOUT_W_KILL", ("0.4", "herd rollout reward: modelled kills")),
     ("FSM_ROLLOUT_W_TURN", ("0.15", "herd rollout cost: compass steps turned against the previous macro-move")),
+    ("FSM_ROLLOUT_STICK", ("0", "herd rollout cost: extra cost per compass step the first macro-move turns away from the heading executed last tick (commitment)")),
     ("FSM_ROLLOUT_W_CORNER", ("2.0", "herd rollout cost: being within 80 px of a top/bottom wall and a side wall")),
     ("FSM_ROLLOUT_PSCALE", ("1.0", "herd rollout: multiplier on the modelled per-tick grunt move probability")),
     ("FSM_ROLLOUT_FIRE", ("1", "herd rollout: 0 = stock fire, 1 = the planned fire survives FIRE_ALT, 2 = survives FIREPLAN too")),

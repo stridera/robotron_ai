@@ -44,6 +44,7 @@ ROLL_W_RISK = float(os.environ.get("FSM_ROLLOUT_W_RISK", "1.5"))
 ROLL_W_DEN = float(os.environ.get("FSM_ROLLOUT_W_DEN", "0.25"))
 ROLL_W_KILL = float(os.environ.get("FSM_ROLLOUT_W_KILL", "0.4"))
 ROLL_W_TURN = float(os.environ.get("FSM_ROLLOUT_W_TURN", "0.15"))
+ROLL_STICK = float(os.environ.get("FSM_ROLLOUT_STICK", "0"))        # extra cost per compass step the FIRST macro-move turns from the last executed heading
 ROLL_W_CORNER = float(os.environ.get("FSM_ROLLOUT_W_CORNER", "2.0"))
 ROLL_PSCALE = float(os.environ.get("FSM_ROLLOUT_PSCALE", "1.0"))
 ROLL_FIRE = int(os.environ.get("FSM_ROLLOUT_FIRE", "1"))      # 0 stock fire, 1 planned fire (kept against FIRE_ALT), 2 kept against everything
@@ -74,6 +75,8 @@ class HerdRollout:
         self.trk = hm.Tracker()
         self.last_h = 0
         self.last_f = 0
+        self.last_plan = []
+        self.last_cost = 0.0
         self.t = 0                       # ticks of the wave this planner has seen
         self.plan_len = 0
         if new_wave:
@@ -131,6 +134,7 @@ class HerdRollout:
         alive = np.ones((1, N), bool)
         cost = np.zeros(1, np.float32)
         first = np.zeros((1, 2), np.int8)                    # first macro-move: (heading, fire)
+        hist = np.zeros((1, 0), np.int8)                     # headings of each node's macro-moves so far
         prevh = np.full(1, self.last_h, np.int8)
         RC = ROLL_RCOL * 0.8                                 # box half-size ~ the circle's area
         walls_tb = not side
@@ -217,6 +221,8 @@ class HerdRollout:
             ph = prevh[ci].astype(np.int16)
             nh = (ch + 1).astype(np.int16)
             turn = np.minimum((ph - nh) % 8, (nh - ph) % 8).astype(np.float32) * (ph > 0)
+            if lvl == 0 and ROLL_STICK:
+                turn = turn * (1.0 + ROLL_STICK / max(ROLL_W_TURN, 1e-6))
             step_cost = (ROLL_W_RISK * risk + ROLL_W_DEN * n80
                          + ROLL_W_WALL * np.minimum(wl, 160.0) * (1.0 / 160.0)
                          + ROLL_W_CEN * np.maximum(0.0, ROLL_CEN - cd) * (1.0 / ROLL_CEN)
@@ -231,10 +237,13 @@ class HerdRollout:
                 nfirst = first[ci]
             # ---- beam selection
             sel = np.argpartition(ncost, B)[:B] if c > B else np.arange(c)
+            hist = np.concatenate((hist[ci][sel], (ch[sel] + 1).astype(np.int8)[:, None]), axis=1)
             px_, py_, Gx, Gy, alive, cost, first = plx[sel], ply[sel], cx_[sel], cy_[sel], ac[sel], ncost[sel], nfirst[sel]
             prevh = (ch[sel] + 1).astype(np.int8)
         k = int(cost.argmin())
         h, f = int(first[k, 0]), int(first[k, 1])
+        self.last_plan = hist[k].tolist()
+        self.last_cost = float(cost[k])
         if cost[k] >= BIG:
             self._count("all_collide")
         self.last_h, self.last_f = h, f

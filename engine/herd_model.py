@@ -20,7 +20,7 @@ DEAD_X = 2.0
 DEAD_Y = 4.5
 LO = (10.0, 12.0)
 HI = (650.0, 480.0)
-P_SS = 0.24                  # steady-state fallback (lab W19/W29; W39 ~0.21, thin herds up to 0.35)
+P_SS = 0.27                  # steady-state fallback (lab: 0.25-0.31 once the herd moves; W39 lower, thin herds higher)
 # per-tick move probability of a freshly spawned herd by ticks since the first full-herd tick
 RAMP_AGE = (0.0, 5.0, 7.0, 16.0, 24.0, 28.0)
 RAMP_P = (0.0, 0.0, 0.05, 0.08, 0.20, 1.0)       # last entry = "steady" (multiplier of the steady p)
