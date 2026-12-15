@@ -5,8 +5,8 @@ The console's decision tick is ~0.86 of the nominal 66.7 ms, so the planner runs
   (ii)  with it, v per step
   (iii) VSEARCH_PLAYER_STEP_MULT=1.08 multiplies the player's simulated step by 1.08 and nothing else
   (iv)  with VSEARCH_FIRE_TICK_FIX the laser lead uses 56 x k px per tick and the player velocity is not divided by k
-  (v)   with all three unset and k = 0.864 the observables equal those of c61e0d3 (the values in C61E0D3 below were
-        printed by tick_scale_probe.probe() run on a c61e0d3 checkout)
+  (v)   with all three unset and k = 0.864 the observables equal those of 4998ba9 (the values in C61E0D3 below were
+        printed by tick_scale_probe.probe() run on a 4998ba9 checkout)
 The planner is observed through the velocities it hands _heading_clearance and through LAST_CLR (the per-heading
 clearances), checked against an independent straight-line simulation of one non-chasing threat.
 
@@ -24,7 +24,7 @@ V = (-6.0, 1.5)                                            # tracked velocity of
 THREAT = (430.0, 250.0, "EnforcerBullet", V[0], V[1])      # not a chaser, not a reflector: a straight line
 PLAYER = (330.0, 250.0, "Player", 0.0, 0.0)
 
-# probe() on c61e0d3 (git archive c61e0d3; copy tests/tick_scale_probe.py in; run it), TICK_SCALE 0.864, no knobs
+# probe() on 4998ba9 (git archive 4998ba9; copy tests/tick_scale_probe.py in; run it), TICK_SCALE 0.864, no knobs
 C61E0D3 = {'dxy3': [8.208, 0.0],
  'dxy6': [-8.208, 7.948799999999999],
  'clear_h_eff': 7,
@@ -212,7 +212,7 @@ class UnsetEqualsC61e0d3Test(TickFixBase):
             _close(got[key], C61E0D3[key], key)
 
     def test_v_the_probe_sees_each_fix(self):
-        """Sensitivity: each knob moves its own observables away from the c61e0d3 values (so the equality above means something)."""
+        """Sensitivity: each knob moves its own observables away from the 4998ba9 values (so the equality above means something)."""
         cp.THREAT_TICK_FIX = True
         self.assertNotEqual(probe.probe()["planner_clr"], C61E0D3["planner_clr"])
         cp.THREAT_TICK_FIX = False

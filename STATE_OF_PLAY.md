@@ -24,7 +24,7 @@ Since November every planner or targeting knob screened in the MAME lab has lost
 Changes against r24: the wave reader and bookkeeper only (below), the safety-net logging, and the `deep/` proof frames. No change under `engine/` or in `brain.py`; the golden-hash test is untouched; 414 unit tests pass
 (`~/robotron_box/.venv/bin/python -m unittest discover -s robotron_ai/tests -t .`, run from the parent of a directory named `robotron_ai`). The sessions of this round ran on `r24-20261207` (from `C:\robotronai26`).
 
-**Console results (the operator's rig, Magewell low-latency capture, direct-wired pad; build c61e0d3 for the base sessions, fcb8ebc for Dec 4-7, r24-20261207 for Dec 10-13).**
+**Console results (the operator's rig, Magewell low-latency capture, direct-wired pad; build 4998ba9 for the base sessions, ae64433 for Dec 4-7, r24-20261207 for Dec 10-13).**
 
 | batch | games | mean wave | median | best |
 |---|---|---|---|---|
@@ -48,14 +48,14 @@ Scores at wave starts: 99 at 2,570,025; 100 at 2,592,050; 101 at 2,646,225; 102 
 the one frame saved in the stretch, `wave_fail_2.png` at true wave 103, shows a single half-drawn glyph). No other game of 220 shows unaccounted wave starts. This is the first console game past wave 100: knobs off, `--visualize` off.
 - **Cause (probable).** The Xbox 360 display appears to show the wave number modulo 100: in a public Xbox 360 run to wave 100 the number is two glyphs wide through wave 99 and one glyph wide after, never three, and all six `wave_fail` frames show one glyph in the ones cell.
   Not conclusive (no readable "0" seen). The old reader dropped a 0 and the forward-only bookkeeper ignored the small values 1-4 as backward.
-- **Fix (`d64ee0d`, `a19117c`, `BUILD_ID` `r25-20261213`).** (1) The reader no longer returns a truncated prefix when a glyph is below threshold (returns `None`). (2) The ink threshold comes from the digit area (x < 605), not the whole strip, which the bright WAVE label dominated:
+- **Fix (`3b8b5a5`, `a11d9e9`, `BUILD_ID` `r25-20261213`).** (1) The reader no longer returns a truncated prefix when a glyph is below threshold (returns `None`). (2) The ink threshold comes from the digit area (x < 605), not the whole strip, which the bright WAVE label dominated:
   over all 79,796 saved console frames with a known wave, 89 reads changed, 87 to the true value, 0 away from it, 2 other (half-drawn intro frames: one 1 to None, one None to 7 on a wave-9 frame); score and lives reads unchanged.
   (3) A wrap-aware bookkeeper: from an accepted wave % 100 of 95 or more, six agreeing reads of 0-5 count as a wrap into the next hundred and later small reads are offset; true three-digit reads are still accepted directly; a "1" after a wrap counts as a new game only if the score is under 10,000;
   console line `[hud] wave counter wrapped: showing R, counting W`. (4) Safety net: rejected reads counted, `[hud] REJECTED wave read` (rate-limited), raw reads in `hud_waves_raw.jsonl` when the accepted wave is 90+ or a read is rejected.
   (5) Proof frames in `<session>/deep/`: 2.5 s into each accepted wave of 90+, the first accepted wave of 100+, and the final and game-over frames of games reaching 80; at most 400 per session; `deep_frames` in `report.json` (README, session folder).
   **The three-digit and wrap behaviour is NOT yet verified on capture-card pixels;** the next deep console game will settle it.
 
-**Swarm evasion on the console: closed, net zero, stays default off.** The latch fix (`4d57a28`) worked: replaying the logged frames with console resets, the latch was set on 0 of 440,760 ordinary and brain-wave ticks; evasion acted on 47-52% of digit-9 ticks;
+**Swarm evasion on the console: closed, net zero, stays default off.** The latch fix (`bdc52b9`) worked: replaying the logged frames with console resets, the latch was set on 0 of 440,760 ordinary and brain-wave ticks; evasion acted on 47-52% of digit-9 ticks;
 no wave above 40 opens the gate wrongly; rescues on ordinary waves 11-40 are back to 4.28 against 4.32 for base. The pre-declared test on digit-9 waves (11+), `swarm2` (127 waves) against base (290), per wave:
 deaths -0.12 [-0.30, +0.07]; grunt deaths -0.32 [-0.48, -0.14]; points -2,817 [-4,214, -1,390]; rescues -1.18 [-1.55, -0.78]; net men +0.00 [-0.19, +0.20]. Against `base5`: deaths +0.02, rescues -1.74, net men -0.22 [-0.62, +0.22].
 Saved grunt deaths are paid back in rescues, as in the lab.
@@ -73,10 +73,10 @@ at most 4 player shots; the fire direction must be held for 2 polls.
   Humans do NOT head for the emptiest sector (29-38% of headings against 25% by chance). Caveats: small n, one source probably curated, deaths inferred.
 
 **Two lab arms built from the video measurements, both lost or tied (Dec 13; start-wave episodes W9/19/29/39, ACT 4, 300 per cell, seed 20261203, fresh seed 20261204; deaths saved = base minus arm, positive is better). Reference: G2 plus the hulk no-fire knobs saves +0.23 / +0.21 / +0.34 on W19/29/39 and 0.00 on W9. Details: WHAT_WE_TRIED.md, "Wall circuit" and "Herd rollout planner".**
-- **Wall circuit** (`lab/grunt-wall`, head `7e5edd4`, `engine/wall_circuit.py`, knobs `FSM_WALLC*`): run to the wall then circle the herd, W0: -0.10 / -0.23 / -0.57 [-0.86, -0.28] on W19/29/39. The circuit itself is safe (16 circuit deaths per 100 episodes against 110 in G2's escape ticks); the run to the wall is the blocker:
+- **Wall circuit** (`lab/grunt-wall`, head `ac32ace`, `engine/wall_circuit.py`, knobs `FSM_WALLC*`): run to the wall then circle the herd, W0: -0.10 / -0.23 / -0.57 [-0.86, -0.28] on W19/29/39. The circuit itself is safe (16 circuit deaths per 100 episodes against 110 in G2's escape ticks); the run to the wall is the blocker:
   run-phase deaths are in the open field about 183 px from the wall, 2.4 s after the spawn, with a grunt in front in 71%, and the clearance planner vetoes 47-54% of the run ticks. A human-shaped run (W13, net 263 px in 3 s, net/path 0.74) loses 2.3-3.4 deaths a wave. With G2's escape first, then the circuit (W15): +0.29 / +0.18 / +0.42, fresh seed +0.16 / +0.26 / +0.40, paired against G2 +0.04 / -0.05 / +0.03 (no difference), natural ACT 4 (327 pairs) NET -0.0015 [-0.0070, +0.0037].
   Steady fire changes nothing; suppressing FIREPLAN costs 0.8-1.0 deaths.
-- **Herd rollout planner** (`lab/grunt-rollout`, head `b611675`, on top of `lab/grunt-wall`; `engine/herd_model.py`, `engine/herd_rollout.py`, knobs `FSM_ROLLOUT_*`): a herd model from the ROM grunt rule predicts positions to 11 px median / 26 px p90 at +30 ticks (static assumption 40 / 67) and costs 2.2-2.5 ms median a decision (max 3.4 ms, one core), so it fits the console budget.
+- **Herd rollout planner** (`lab/grunt-rollout`, head `4b64382`, on top of `lab/grunt-wall`; `engine/herd_model.py`, `engine/herd_rollout.py`, knobs `FSM_ROLLOUT_*`): a herd model from the ROM grunt rule predicts positions to 11 px median / 26 px p90 at +30 ticks (static assumption 40 / 67) and costs 2.2-2.5 ms median a decision (max 3.4 ms, one core), so it fits the console budget.
   Move probability per tick is kill-driven (0.05 with no kills, 0.22 after 6-9, about 0.29 after 15+), with no time ramp. R19 (G2's escape with the rollout for the first 40 ticks, then the circuit): +0.17 / +0.39 / +0.26 / +0.32 on W9/19/29/39, paired against G2 +0.17 / +0.12 / +0.05 / -0.06 (only W9 clear), natural ACT 4 NET +0.0014 [-0.0038, +0.0065]; rescues 0.54-0.67 lower. R12 (rollout for the whole wave) fails W9 (-0.01).
   Why it stops: in 35 of 40 run-phase deaths the model saw no unavoidable contact because it credited the laser with a kill that had not arrived (lab laser, stock fire: 54% of nearest in-lane targets at 0-60 px gone after 3 ticks, 56% at 60-120 px); slower or shorter kill credit did not help (-0.15 to +0.09); after the hand-back 76% of deaths are enforcer bullets at about 11 s.
 - **Branches.** Both merged to main default-off on 2026-12-15 with `BUILD_ID` `r26-20261215` (knobs-off identity proved: 40/40 W19 and 39/39 W39 on the wall branch, 40/40 and 40/40 on the rollout branch; 433 and 452 unit tests pass).
@@ -97,16 +97,16 @@ This is the Dec 7 version of section 00. The Dec 3-4 and Dec 7 rounds are record
 **Status.** The console sits at a mean wave of about 41.7 (100 base games, record W80), deaths per wave 1.068, NET -0.056 (it buys about one life a wave and loses
 slightly more than one). The hardware latency budget is spent (rounds 15-20, below). Since November every planner or targeting knob screened
 in the MAME lab has lost or tied, except gated swarm evasion (real on single waves, NET-neutral in the lab). The tick-scale fix was tested on the console this
-round and is closed: it works as built and changes nothing. The first console session of swarm evasion did not test it, because of a console-only bug (below), fixed in `4d57a28`.
+round and is closed: it works as built and changes nothing. The first console session of swarm evasion did not test it, because of a console-only bug (below), fixed in `bdc52b9`.
 The operator's own opening for the grunt waves was built and lost in the lab in the bot's hands.
 
-**Build.** `main` fcb8ebc (c61e0d3 plus four merged lab branches: start-wave tooling, grunt-opening knobs, missile knobs with the tick-scale fixes, spare-a-grunt v2) plus
-the `lab/grunt-orbit` branch (orbit phase and wall escape knobs, hulk-lane trace field, `orbit_report.py`) and `4d57a28` (console knob-state resets, `BUILD_ID`), merged at a49d7d6.
+**Build.** `main` ae64433 (4998ba9 plus four merged lab branches: start-wave tooling, grunt-opening knobs, missile knobs with the tick-scale fixes, spare-a-grunt v2) plus
+the `lab/grunt-orbit` branch (orbit phase and wall escape knobs, hulk-lane trace field, `orbit_report.py`) and `bdc52b9` (console knob-state resets, `BUILD_ID`), merged at c7e3685.
 **On `main` since 2026-12-09.** Build id `r24-20261207`: the console prints `[cli] build: r24-20261207` under `knobs pinned:` and writes `build_id` to `report.json`.
 383 tests pass (`~/robotron_box/.venv/bin/python -m unittest discover -s robotron_ai/tests -t .`, run from the parent of a directory named `robotron_ai`; the lab venv lacks cv2 and shows 6 false failures in `test_trace`);
 `tests/test_behaviour_knobs.py` is unchanged and the knobs-off identity was re-proved on 893 start-wave episodes. The knob registry (90 knobs after Dec 3-4) gained the orbit and wall-escape knobs.
 
-**Console results (build c61e0d3 for the base sessions, fcb8ebc for the Dec 4-7 sessions; the operator's rig, Magewell low-latency capture, direct-wired pad).**
+**Console results (build 4998ba9 for the base sessions, ae64433 for the Dec 4-7 sessions; the operator's rig, Magewell low-latency capture, direct-wired pad).**
 
 | batch | games | mean wave | best | deaths/wave | NET |
 |---|---|---|---|---|---|
@@ -149,7 +149,7 @@ Bringing the waves ending in 9 to the other digits' NET would return about 215 l
   Replay: latch set on 100% of ticks on waves 10-40; evasion acted on 15.5% of ticks on ordinary waves 11-40 and 13.5% on brain waves (should be 0%); on ticks where the stuck and the correctly gated replays differ,
   the console matched the stuck one 83.7% against 6.7%. Consequence: rescues per wave 4.75 against 5.25-5.42 in all seven other sessions; the score deficit is almost all rescue points (-2,530 a wave) and little kill points (-126 a wave).
   On waves ending in 9, where the gate is open anyway, it worked as designed: grunt deaths 0.50 against 1.15 per wave, deaths per wave 1.56 against 1.81 (-0.25 [-0.55, +0.07], 42 waves).
-- **Fix: commit `4d57a28`.** `ChampionBrain.reset_knob_state(new_wave)` resets only the state owned by default-off knobs; `harness.console_knob_resets` calls it after `bookkeeper.feed` on a debounced wave change (`new_wave=True`)
+- **Fix: commit `bdc52b9`.** `ChampionBrain.reset_knob_state(new_wave)` resets only the state owned by default-off knobs; `harness.console_knob_resets` calls it after `bookkeeper.feed` on a debounced wave change (`new_wave=True`)
   and on a death (`new_wave=False`, which keeps the latch). The velocity tracker, projectile coaster and `last_mv` are deliberately NOT reset on the console (stock console play has never reset them, and knobs-off decisions read them).
   Same commit: `BUILD_ID`. **Lesson:** the lab harness and the console harness differ in their reset calls, so any knob with per-wave or per-life state must keep that state where `reset_knob_state` clears it;
   a knob that is clean in the lab is not thereby clean on the console.
@@ -486,7 +486,7 @@ is the PC compositor holding the flip until the next refresh, which the
 Xbox 360 (720p straight into the card, one cable) does not pay; the bench's
 36 ms was never the console's number. Trial 1 of every earlier run was invalid
 (calibration left the window white and the first flip was to white; fixed in
-7da0208), which is where the 2-10 ms first readings and the negative minimum
+f3e8d31), which is where the 2-10 ms first readings and the negative minimum
 came from. Kept fraction 92-93% and unique 54-55/s in all three modes, so the
 frame loss is source-side, unchanged.
 
@@ -764,7 +764,7 @@ than deaths/wave (July 28: p=0.001 at 24/arm); never compare across sweeps
 Reference points: memory-input champion on Xenia rides W100-158 at NET ≈ +0.07.
 Vision bot before September: NET ≈ −0.09, mean max wave 13.5, best W26.
 
-## 4. Current shipping configuration (origin/main 4e42ab2 runtime, 2026-09-07)
+## 4. Current shipping configuration (origin/main 4db3b8b runtime, 2026-09-07)
 
 - **Eye-synchronised decisions** (`--eye-sync 55`, default on): the loop waits
   for the newest frame's detections and acts at once instead of ticking on a

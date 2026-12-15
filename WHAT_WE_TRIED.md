@@ -157,7 +157,7 @@ of a result, and a plain *"why"* is something we measured directly.
 ### The Dec 3-4 round (console round 23 and the lab work behind it)
 
 This is one round of work, written up as one group. On November 27 and 28 the operator ran two 20-game baseline sessions
-(`base4`) on the console, with the current build (`c61e0d3`) and no knobs. With 100 console games on the current
+(`base4`) on the console, with the current build (`4998ba9`) and no knobs. With 100 console games on the current
 defaults we could for the first time split the deaths by wave number, and that showed where the lives go: the
 grunt-swarm waves (9, 19, 29, 39 ...). On December 3 four lab branches went after that finding and two other open
 questions (the last grunt, cruise missiles), and a unit error in the planner turned up on the way. The entries
@@ -178,7 +178,7 @@ the tick fix), the rest lost, and the next step was a console test of the tick f
 <details>
 <summary><a id="console-baseline-dec"></a>⚪ <b>Console baseline, five sessions</b>: mean wave 41.7 over 100 games (corrected Dec 7: NET is not a separate yardstick)</summary>
 
-**What was run.** Two `base4` sessions (Nov 27 and Nov 28), build `c61e0d3`, no knobs, 20 games each, the operator's rig
+**What was run.** Two `base4` sessions (Nov 27 and Nov 28), build `4998ba9`, no knobs, 20 games each, the operator's rig
 (Magewell low-latency capture, direct-wired pad).
 
 | batch | games | mean wave | best | deaths/wave | NET |
@@ -386,7 +386,7 @@ Audit, one line per use (units: the tracker and `ProjectileCoaster` give px per 
 
 For projectiles and hulks the error is k (within 1-3%). The tracker itself is right for projectiles. Grunts are another 8% low because of the EMA of their jittery steps; that is the same in the lab and not a unit error. The fix makes projectile steps right and leaves grunts 8% slow and the player 8% under-modelled.
 
-**The fix** (default off): `VSEARCH_THREAT_TICK_FIX=1`, `VSEARCH_FIRE_TICK_FIX=1` and `VSEARCH_PLAYER_STEP_MULT=1.08` (the first two alone are the minimal version). `tests/test_tick_scale_fix.py` pins the knob behaviour at k = 0.864 and the knobs-off identity with `c61e0d3`.
+**The fix** (default off): `VSEARCH_THREAT_TICK_FIX=1`, `VSEARCH_FIRE_TICK_FIX=1` and `VSEARCH_PLAYER_STEP_MULT=1.08` (the first two alone are the minimal version). `tests/test_tick_scale_fix.py` pins the knob behaviour at k = 0.864 and the knobs-off identity with `4998ba9`.
 
 **Injection in the lab.** The lab cannot run a 57 ms decision tick, but it can run the error: `LAB_THREAT_SCALE_INJECT=f` and `LAB_FIRE_SCALE_INJECT=f` (see `docs/MAME_LAB.md`). Arm A = the correct lab, arm B = the error injected; the loss from injecting the error estimates
 what the console gains from the fix. Natural games (300, ACT 8, seed 20261113, A = stored base, band W5-25, NET = score/25000 − deaths per wave):
@@ -424,17 +424,17 @@ the knob registry went from 49 to 90 knobs, and with every new knob off the lab 
 
 ### The Dec 7 round (console round 24 and the operator's grunt-wave opening)
 
-This is one round of work, written up as one group. The operator ran three 20-game console sessions on build `fcb8ebc` (run from `C:\robotronai25`, knobs confirmed pinned in
+This is one round of work, written up as one group. The operator ran three 20-game console sessions on build `ae64433` (run from `C:\robotronai25`, knobs confirmed pinned in
 the console text, no warnings or reconnects): the tick fix on Dec 4 and again on Dec 6 (tag `tickfix`, the same command both times), and gated swarm evasion on Dec 7 (tag `swarm`).
-In the lab, on the same day, the branch `lab/grunt-orbit` (merged at `a49d7d6`) built the opening the operator described for the grunt waves and ran it on waves 19, 29 and 39.
+In the lab, on the same day, the branch `lab/grunt-orbit` (merged at `c7e3685`) built the opening the operator described for the grunt waves and ran it on waves 19, 29 and 39.
 What it adds up to: the tick fix is closed (it works as built and changes nothing); the swarm session did not test swarm evasion, because a bug on the console kept the
-wave latch set for the whole game (fixed in `4d57a28`); the operator's opening lost in the lab in the bot's hands; and the ledger's claim that NET is a sharper console yardstick than the mean wave was
+wave latch set for the whole game (fixed in `bdc52b9`); the operator's opening lost in the lab in the bot's hands; and the ledger's claim that NET is a sharper console yardstick than the mean wave was
 wrong and is withdrawn. The next console test was one `base5` session and two `swarm2` sessions ([§6](#6-whats-still-open); the operator's instructions are in the round 24 notes); it was run Dec 10-13: see [the Dec 13 round](#the-dec-13-round-console-round-25-the-wave-104-game-and-what-strong-players-do).
 
 | Entry | Verdict |
 |---|---|
 | [The tick fix on the console, two sessions](#tickfix-console) | ⚪ engaged as built, no gain; closed, default off |
-| [The swarm session and the wave-latch bug](#swarm-latch-bug) | ❌ the session was not a test; bug fixed in `4d57a28`; re-run Dec 10 and 12 (`swarm2`), [closed](#swarm2-verdict) |
+| [The swarm session and the wave-latch bug](#swarm-latch-bug) | ❌ the session was not a test; bug fixed in `bdc52b9`; re-run Dec 10 and 12 (`swarm2`), [closed](#swarm2-verdict) |
 | [Correction: console NET is not independent of the mean wave](#net-correction) | a correction to the Dec 3-4 round |
 | [The operator's grunt-wave opening in the lab](#gruntorbit-round) | ❌ wall escape and orbit lost; hulk no-fire does nothing; G2 plus hulk knobs the same as G2 |
 
@@ -493,7 +493,7 @@ is almost all rescue points (about −2,530 a wave) and hardly kill points (abou
 **Where it did act as designed.** On the waves ending in 9, where the gate is open anyway: grunt deaths per wave 0.50 against 1.15, deaths per wave 1.56 against 1.81 (difference −0.25 [−0.55, +0.07], 42 waves).
 That is the direction and about the size the lab promised (+0.2 to +0.35 deaths saved), but 42 waves cannot confirm it. **The session did not test gated swarm evasion.**
 
-**The fix** (commit `4d57a28`). `ChampionBrain.reset_knob_state(new_wave)` clears only the state that default-off knobs own (missile-stall history, save/spare-grunt state, wall-leave dwell, the grunt-opening corridor, evade memory and wave latch, the anti-dither heading);
+**The fix** (commit `bdc52b9`). `ChampionBrain.reset_knob_state(new_wave)` clears only the state that default-off knobs own (missile-stall history, save/spare-grunt state, wall-leave dwell, the grunt-opening corridor, evade memory and wave latch, the anti-dither heading);
 `brain.reset()` calls it, so the lab is unchanged. `harness.console_knob_resets` calls it after `bookkeeper.feed` on a debounced wave change (`new_wave=True`) and on a death (`new_wave=False`, which keeps the latch).
 The velocity tracker, the projectile coaster and `last_mv` are deliberately **not** reset on the console: stock console play has never reset them, and every knobs-off decision reads them.
 The same commit adds `BUILD_ID = "r24-20261207"`, printed as `[cli] build:` under `knobs pinned:` and written to `report.json` as `build_id`, so a session can be matched to its build.
@@ -525,8 +525,8 @@ The statements corrected in this document are marked "corrected Dec 7"; in `STAT
 <details>
 <summary><a id="gruntorbit-round"></a>❌ <b>the operator's grunt-wave opening in the lab</b>: escape to the emptiest wall (2-2.6 more deaths a wave), circle the herd (worse than plain steering), leave hulks alone (no effect)</summary>
 
-**The idea.** The operator opens the grunt waves by heading for the emptiest wall while shooting along the way, circling the herd once outside it, and leaving the hulks alone. Each part was built as a default-off knob in `engine/grunt_open.py` (build `7aea6bb`) and run on single-wave episodes
-(`--start-wave` 19, 29 and 39, ACT 4, 300 episodes per cell, seed base 20261203, then a fresh seed 20261204; branch `lab/grunt-orbit`, merged at `a49d7d6`). Results: `results/dec07/gruntorbit/` (`PROGRESS.md`, `full1_table.txt`, `fresh1_table.txt`, `natural_table.txt`).
+**The idea.** The operator opens the grunt waves by heading for the emptiest wall while shooting along the way, circling the herd once outside it, and leaving the hulks alone. Each part was built as a default-off knob in `engine/grunt_open.py` (build `b7b99b1`) and run on single-wave episodes
+(`--start-wave` 19, 29 and 39, ACT 4, 300 episodes per cell, seed base 20261203, then a fresh seed 20261204; branch `lab/grunt-orbit`, merged at `c7e3685`). Results: `results/dec07/gruntorbit/` (`PROGRESS.md`, `full1_table.txt`, `fresh1_table.txt`, `natural_table.txt`).
 
 | arm | knobs (all with ACT 4, ROM wave counter poked) |
 |---|---|
@@ -566,7 +566,7 @@ The statements corrected in this document are marked "corrected Dec 7"; in `STAT
 This is one round of work, written up as one group. The operator ran three 20-game console sessions on build `r24-20261207` (run from `C:\robotronai26`, knobs and build line confirmed in the console text and in `report.json`, no warnings):
 gated swarm evasion twice (tag `swarm2`, Dec 10 and Dec 12, the five G2 knobs) and one plain session (tag `base5`, Dec 13, no knobs). It was the first time all three were run without `--visualize`.
 What it adds up to: swarm evasion is closed on the console (it saves grunt deaths and loses them again in rescues, net zero); the typical game has not moved (median wave 40 in every session), but the top end is fatter than before and one `base5` game went past wave 100 (confirmed Dec 15),
-which the bot's wave counter missed because the Xbox appears to show the wave number modulo 100 (fixed in build `r25-20261213`, commits `d64ee0d` and `a19117c`, not yet verified on capture-card pixels); and the bot's own detector can read clean gameplay video, which gave the first measurements of how strong players open the grunt waves.
+which the bot's wave counter missed because the Xbox appears to show the wave number modulo 100 (fixed in build `r25-20261213`, commits `3b8b5a5` and `a11d9e9`, not yet verified on capture-card pixels); and the bot's own detector can read clean gameplay video, which gave the first measurements of how strong players open the grunt waves.
 The next console test is plain sessions tagged `base6` ([§6](#6-whats-still-open); the operator's instructions are in the round 25 notes).
 
 | Entry | Verdict |
@@ -636,7 +636,7 @@ Confidence from the trace alone was about 90%; that the game passed wave 100 was
 **Cause.** The Xbox 360 display appears to show the wave number modulo 100. In a public Xbox 360 run to wave 100 the number is two glyphs wide through wave 99 and one glyph wide after it, never three, and all six `wave_fail` frames show one glyph in the ones cell.
 Not conclusive: no readable "0" has been seen. The old reader dropped the 0 and the forward-only bookkeeper ignored the small values 1-4 as going backward, so the count stayed at 99.
 
-**The fix** (commits `d64ee0d` and `a19117c`, `BUILD_ID = "r25-20261213"`):
+**The fix** (commits `3b8b5a5` and `a11d9e9`, `BUILD_ID = "r25-20261213"`):
 
 1. The reader no longer returns a truncated prefix when a glyph is below threshold; it returns `None`.
 2. The ink threshold is taken from the digit area (x < 605) instead of the whole strip, which the bright WAVE label dominated. Over all 79,796 saved console frames with a known wave, 89 reads changed: 87 to the true value, 0 away from it, 2 other (half-drawn intro frames: one 1 → None, one None → 7 on a wave-9 frame). Score and lives reads are unchanged.
@@ -702,7 +702,7 @@ Humans do **not** head for the emptiest sector (29-38% of headings, against 25% 
 <details>
 <summary><a id="wall-circuit"></a>❌ <b>Wall circuit</b>: the video measurements built into the bot; the circuit is safe, the run to the wall costs 0.1-0.6 more deaths a wave, and with G2's escape in front it only matches G2</summary>
 
-**The idea.** Build what the [video study](#video-study) measured: go to the top or bottom wall, run along it, circle the herd at about 250 px, fire steadily. Branch `lab/grunt-wall` (head `7e5edd4`; `engine/wall_circuit.py`, knobs `FSM_WALLC*`; tools `tools/mamelab/opening_measures.py` and `human_metrics.py`, which put the video measures on lab traces). Start-wave episodes W9/W19/W29/W39, ACT 4, 300 episodes per cell, seed 20261203, then a fresh seed 20261204.
+**The idea.** Build what the [video study](#video-study) measured: go to the top or bottom wall, run along it, circle the herd at about 250 px, fire steadily. Branch `lab/grunt-wall` (head `ac32ace`; `engine/wall_circuit.py`, knobs `FSM_WALLC*`; tools `tools/mamelab/opening_measures.py` and `human_metrics.py`, which put the video measures on lab traces). Start-wave episodes W9/W19/W29/W39, ACT 4, 300 episodes per cell, seed 20261203, then a fresh seed 20261204.
 "Deaths saved" is base minus arm, positive is better. The reference is G2 plus the hulk no-fire knobs (`FSM_SWARM_EVADE=4 _R=150 _MODE=1 _H=8 _WAVE_NG=50`), which saves +0.23 / +0.21 / +0.34 on W19/29/39 and 0.00 on W9 ([the Dec 7 round](#gruntorbit-round), arm A).
 
 | arm | what it does | W19 | W29 | W39 |
@@ -731,7 +731,7 @@ Knobs-off identity: 40 of 40 W19 and 39 of 39 W39 episodes identical; 433 unit t
 <details>
 <summary><a id="herd-rollout"></a>⚪ <b>Herd rollout planner</b>: a model of the herd from the ROM rule predicts to 11-14 px at 30-40 ticks and fits the budget (2.5 ms); the result matches G2 (+0.2 to +0.4 deaths a wave) and does not beat it</summary>
 
-**The idea.** If the first seconds of a grunt wave are lost because the bot cannot see far enough ahead, give it a model of the herd and let it plan 40 ticks. Branch `lab/grunt-rollout` (head `b611675`, on top of `lab/grunt-wall`; `engine/herd_model.py`, `engine/herd_rollout.py`, knobs `FSM_ROLLOUT_*` and `FSM_WALLC_RUN=2/3`; tools `tools/mamelab/herd_validate.py` and `rollout_bench.py`). Same cells, seeds and reference as [the wall circuit](#wall-circuit).
+**The idea.** If the first seconds of a grunt wave are lost because the bot cannot see far enough ahead, give it a model of the herd and let it plan 40 ticks. Branch `lab/grunt-rollout` (head `4b64382`, on top of `lab/grunt-wall`; `engine/herd_model.py`, `engine/herd_rollout.py`, knobs `FSM_ROLLOUT_*` and `FSM_WALLC_RUN=2/3`; tools `tools/mamelab/herd_validate.py` and `rollout_bench.py`). Same cells, seeds and reference as [the wall circuit](#wall-circuit).
 
 **The model** is the ROM grunt rule (robomame.asm `$39CD-$3A2B`, `$3A96`): each grunt steps 4 ROM px in x and y toward the player on its own countdown, and the delay is multiplied by 224/256 per grunt killed.
 
@@ -2067,7 +2067,7 @@ accident.
 | ~~**Find out what actually kills the bot on the console**~~ | Done in rounds 15-20 and again on the 100 baseline games: see [the Dec 3-4 round](#wave-number-finding) for where the lives go now. | Closed |
 | ~~**Lower-delay capture on the console**~~ | Done Sep 23: the Magewell low-latency mode took the console from a mean of about 30 to about 39; the card's own cost is 16.9 ms, the floor for any card. | Closed |
 | ~~**Test the tick-scale fix on the console**~~ | Done Dec 4 and Dec 6 (40 games): the planner's threat step is now 0.996-1.002 of the real one, the choice changes on about 15% of ticks, and projectile deaths per wave do not move. Mean wave 37.1 against 41.7, no gain ([the result](#tickfix-console)). | Closed |
-| ~~**Swarm evasion (G2) on the console**~~ | Closed Dec 13: two `swarm2` sessions after the latch fix, net men +0.00 [−0.19, +0.20] a wave on the waves ending in 9 ([the verdict](#swarm2-verdict)). Earlier: saves 0.2-0.35 deaths on waves 19/29/39 in the lab but is NET-neutral there; console games reach waves 29 and 39 far more often. The first console session (Dec 7) did not test it: the wave latch never reset on the console ([the bug](#swarm-latch-bug), fixed in `4d57a28`). Default off. | Closed |
+| ~~**Swarm evasion (G2) on the console**~~ | Closed Dec 13: two `swarm2` sessions after the latch fix, net men +0.00 [−0.19, +0.20] a wave on the waves ending in 9 ([the verdict](#swarm2-verdict)). Earlier: saves 0.2-0.35 deaths on waves 19/29/39 in the lab but is NET-neutral there; console games reach waves 29 and 39 far more often. The first console session (Dec 7) did not test it: the wave latch never reset on the console ([the bug](#swarm-latch-bug), fixed in `bdc52b9`). Default off. | Closed |
 | ~~**An opening for the grunt waves modelled on what strong players do**~~ | the operator's description was built and lost in the lab on Dec 7 ([the result](#gruntorbit-round)); the `human` recording idea was withdrawn Dec 13. 19 openings by strong players were measured from video ([the study](#video-study)) and built two ways on Dec 13: a wall circuit ([result](#wall-circuit): the run to the wall kills, 0.1-0.6 more deaths a wave; with G2's escape in front it matches G2) and a herd rollout planner ([result](#herd-rollout): accurate model, matches G2). Five openings end at 0.2-0.4 deaths saved per grunt wave, paid in rescues; the binding limit looks like firepower in the opening seconds. Both are on main, default-off, since 2026-12-15. | Closed for now |
 | **Verify the wave counter past 99, and see whether deep games repeat** | Wave 100 is passed; the next step is to do it again. One `base5` game reached W104 with the counter stuck at 99 ([the game](#wave-104-game)); the fix in `r25-20261213` is untested on capture-card pixels. Next: plain `base6` sessions (no knobs, no `--visualize`, build `r26-20261215`): a documented game past wave 100, and whether the deeper tail of Dec 10-13 repeats or was luck. | **A test, not an idea** |
 | **Grunt deaths on the deep brain waves** | Grunts are 12-29% of deaths on waves 25-40 in the lab (ACT 4), more as the waves deepen, and the missile knobs did not touch them. Not looked at yet. | **Low to moderate** |

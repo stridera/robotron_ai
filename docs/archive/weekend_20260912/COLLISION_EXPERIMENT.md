@@ -30,7 +30,7 @@ alone is not evidence of improved play. The dev-only, closed full-speed
 
 - Seven offline tests pass: crossing, bank-shot, player wall contact, binding
   threat, nonmutation/clearance monotonicity, dev/production geometry parity,
-  and default action parity against production commit `0e73118`.
+  and default action parity against production commit `0c69dc7`.
 - On 600 raw snapshots from the 100 most recent historical W25–39 death rings,
   18 of 212 endpoint-safe headings became dangerous with extra samples
   (4,800 headings examined). These are mixed historical, death-selected

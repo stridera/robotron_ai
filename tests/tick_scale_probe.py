@@ -1,7 +1,7 @@
-"""One probe of the tick-scale observables, written to run unchanged on c61e0d3 (before the missile
+"""One probe of the tick-scale observables, written to run unchanged on 4998ba9 (before the missile
 branch) and on the merged tree: it touches only names that exist in both. test_tick_scale_fix.py
 compares the merged tree's output, with every knob unset and the planner at TICK_SCALE 0.864,
-against the literal values this probe printed on a c61e0d3 checkout.
+against the literal values this probe printed on a 4998ba9 checkout.
 
     python -c "from robotron_ai.tests import tick_scale_probe as p; print(p.probe())"
 """
