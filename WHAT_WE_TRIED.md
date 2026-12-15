@@ -1,7 +1,8 @@
 # What we already tried: the Robotron bot idea ledger
 
 **For:** anyone with an idea for making the bot play deeper.
-**Covers:** March to December 2026. **Current as of:** 2026-12-13.
+**Covers:** March to December 2026. **Current as of:** 2026-12-15.
+**Goal met:** the bot passed wave 100 on the real Xbox 360, on video only, on 2026-12-13 ([the game](#wave-104-game)).
 **Engineering version:** [STATE_OF_PLAY.md](STATE_OF_PLAY.md).
 
 This is every change we've tried on the bot since March 2026, what happened when
@@ -44,7 +45,7 @@ measured every one of them, most of them more than once.
 | "Break out of the grunt swarm at a wave start" | ⚪ Committed breakout lost (0.3 to 1.0 *more* deaths a wave). Steering by the least blocked corridor on swarm waves only (G2) saves 0.2-0.35 deaths a wave on waves 19/29/39, but whole-game NET is zero in the lab. Default off. Console (`swarm2`, 40 games, Dec 10 and 12): grunt deaths −0.32 a wave but rescues −1.18, net men +0.00. Closed. | [details](#swarm2-verdict) |
 | "Run for the emptiest wall, shooting, then circle the herd" (the operator's opening) | ❌ Built and run on waves 19/29/39 on Dec 7. The wall escape costs 2-2.6 *more* deaths a wave; the orbit is worse than plain steering. Leaving hulks alone does nothing. | [details](#gruntorbit-round) |
 | "Copy how strong players open the grunt waves" | ❌ Measured from 19 videos (Dec 13): they reach a wall, stay about 250 px from the pack and circle it, and shoot slower than the bot. Built into the bot as a wall circuit: the circuit is safe but the run to the wall loses 0.1-0.6 deaths a wave; with G2's escape in front it only matches G2. A herd-rollout planner (accurate model, 2.5 ms) also only matches G2. Five grunt-wave openings now end at the same 0.2-0.4 deaths saved a wave, paid in rescues. Closed for now. | [wall circuit](#wall-circuit), [rollout](#herd-rollout), [study](#video-study) |
-| "Can the bot get past wave 100?" | Very probably yes already, on the console, no knobs: one `base5` game (Dec 13) went from 99 to 104 while the wave counter, which seems to wrap at 100 on the Xbox, stayed at 99. About 90% sure, no picture; fixed in `r25-20261213`. | [details](#wave-104-game) |
+| "Can the bot get past wave 100?" | ✅ **Yes, on the console, no knobs** (confirmed Dec 15): one `base5` game (Dec 13) went from 99 to 104 while the wave counter, which seems to wrap at 100 on the Xbox, stayed at 99. No picture; counter fixed in `r25-20261213`. | [details](#wave-104-game) |
 | "Spare the last grunt so the civilians can be rescued" | ❌ Tried twice (Nov 26, and rebuilt Dec 3). The chance comes up in 6-10% of waves; NET −0.014 to −0.040. | [details](#spare-a-grunt-v2) |
 | "Shoot the cruise missile that is lined up" | ❌ Three approaches, 15 mini-screen arms. The shots come out of the shots at grunts and progs. | [details](#dec03-missile-round) |
 | "Fix the planner's tick scale" | ⚪ A real unit error on the console only. Fix tested on the console Dec 4 and Dec 6 (40 games): the planner now predicts correctly, deaths do not change. Closed, default off. | [details](#tickfix-console) |
@@ -82,7 +83,7 @@ earlier version, so it helps to know the eras.
 | Nov 2026 | Knob screens in the MAME lab (walls, the Nov 26 round) | twelve arms, none better than base | A hand-tuned bot at a local optimum. Console base batch of 60 games: mean 42.0. |
 | Dec 3–4 2026 | Console baseline of 100 games, the wave-number finding, single-wave lab episodes, four more rounds of knobs ([the Dec 3-4 round](#the-dec-3-4-round-console-round-23-and-the-lab-work-behind-it)) | console mean 41.7, NET −0.054 to −0.060; waves ending in 9 cost 1.81 deaths each | Swarm evasion and the tick fix are real but small; everything else lost. Next: a console test of the tick fix. |
 | Dec 7 2026 | Console round 24 (tick fix, two sessions; swarm evasion, one session) and the lab test of the operator's grunt-wave opening ([the Dec 7 round](#the-dec-7-round-console-round-24-and-the-operators-grunt-wave-opening)) | console base still 41.7; tick fix 37.1 over 40 games; swarm session 33.1 | Tick fix closed (works as built, changes nothing). The swarm session was spoiled by a bug (a wave latch never reset on the console), fixed. The operator's opening lost in the lab. Next: `base5`, then two `swarm2` sessions. |
-| Dec 10-13 2026 | Console round 25: two `swarm2` sessions and one plain `base5` session, all without `--visualize`; a video study of strong players ([the Dec 13 round](#the-dec-13-round-console-round-25-the-wave-104-game-and-what-strong-players-do)) | `swarm2` 48.3 and 41.1, `base5` 46.0 (median 40 everywhere); one game went past wave 100 (very probably W104, counter stuck at 99) | Swarm evasion closed: net zero on the console. Typical game unchanged, tail fatter (may be luck). Wave counter wrap fixed (`r25-20261213`). Next: plain `base6` sessions. |
+| Dec 10-13 2026 | Console round 25: two `swarm2` sessions and one plain `base5` session, all without `--visualize`; a video study of strong players ([the Dec 13 round](#the-dec-13-round-console-round-25-the-wave-104-game-and-what-strong-players-do)) | `swarm2` 48.3 and 41.1, `base5` 46.0 (median 40 everywhere); **one game went past wave 100, the project goal** (W104 by the trace count, counter stuck at 99) | Swarm evasion closed: net zero on the console. Typical game unchanged, tail fatter (may be luck). Wave counter wrap fixed (`r25-20261213`). Next: plain `base6` sessions. |
 
 **There are three versions of the same bot, and the difference matters:**
 
@@ -564,14 +565,14 @@ The statements corrected in this document are marked "corrected Dec 7"; in `STAT
 
 This is one round of work, written up as one group. The operator ran three 20-game console sessions on build `r24-20261207` (run from `C:\robotronai26`, knobs and build line confirmed in the console text and in `report.json`, no warnings):
 gated swarm evasion twice (tag `swarm2`, Dec 10 and Dec 12, the five G2 knobs) and one plain session (tag `base5`, Dec 13, no knobs). It was the first time all three were run without `--visualize`.
-What it adds up to: swarm evasion is closed on the console (it saves grunt deaths and loses them again in rescues, net zero); the typical game has not moved (median wave 40 in every session), but the top end is fatter than before and one `base5` game very probably went past wave 100,
+What it adds up to: swarm evasion is closed on the console (it saves grunt deaths and loses them again in rescues, net zero); the typical game has not moved (median wave 40 in every session), but the top end is fatter than before and one `base5` game went past wave 100 (confirmed Dec 15),
 which the bot's wave counter missed because the Xbox appears to show the wave number modulo 100 (fixed in build `r25-20261213`, commits `d64ee0d` and `a19117c`, not yet verified on capture-card pixels); and the bot's own detector can read clean gameplay video, which gave the first measurements of how strong players open the grunt waves.
 The next console test is plain sessions tagged `base6` ([§6](#6-whats-still-open); the operator's instructions are in the round 25 notes).
 
 | Entry | Verdict |
 |---|---|
 | [The console batch: three sessions, no established change in the typical game](#console-round25) | ⚪ a fatter tail that may be luck; the knob and the build are not the cause |
-| [The wave-104 game and the wave counter wrap](#wave-104-game) | a finding (about 90% sure) and a fix, `r25-20261213` |
+| [The wave-104 game and the wave counter wrap](#wave-104-game) | the goal met, and a counter fix, `r25-20261213` |
 | [Swarm evasion on the console: the verdict](#swarm2-verdict) | ⚪ net zero on the console, closed, default off |
 | [What strong players do on a grunt wave (video study)](#video-study) | a finding: wall, distance from the pack, circling |
 | [Wall circuit: the video measurements built into the bot](#wall-circuit) | ❌ the circuit works, the run to the wall kills; with G2's escape in front it only matches G2 |
@@ -612,7 +613,7 @@ The planner's tick scale k is a snapshot with a sticky deadband: on Dec 12 `k_ap
 </details>
 
 <details>
-<summary><a id="wave-104-game"></a><b>The wave-104 game and the wave counter wrap</b>: one <code>base5</code> game was logged as wave 99 and very probably reached wave 104; the Xbox appears to show the wave modulo 100; reader and bookkeeper fixed in <code>r25-20261213</code></summary>
+<summary><a id="wave-104-game"></a><b>The wave-104 game and the wave counter wrap</b>: one <code>base5</code> game was logged as wave 99 and went past wave 100 (W104 by the trace count); the Xbox appears to show the wave modulo 100; reader and bookkeeper fixed in <code>r25-20261213</code></summary>
 
 **What was seen.** `base5` game `1a2707c22c3`: the logged wave held 99 for about 175 s, in which the bot scored 140,325 points and lost about 12 men (about 12 deaths in that row).
 
@@ -629,7 +630,7 @@ The planner's tick scale k is a snapshot with a sticky deadband: on Dec 12 `k_ap
 | 104 | 2,693,900 |
 | game over | 2,710,350, 2311 s into the game |
 
-Confidence is about 90%. There is no image proof: the 120-death picture cap was spent by game 19, and the one frame saved in the stretch, `wave_fail_2.png` at true wave 103, shows a single half-drawn glyph. No other game of 220 shows unaccounted wave starts.
+Confidence from the trace alone was about 90%; that the game passed wave 100 was confirmed on 2026-12-15 (the Xbox achievement did not register because the wrong profile was signed in). There is no image proof: the 120-death picture cap was spent by game 19, and the one frame saved in the stretch, `wave_fail_2.png` at true wave 103, shows a single half-drawn glyph. No other game of 220 shows unaccounted wave starts.
 **This is the first console game past wave 100, with knobs off and `--visualize` off.**
 
 **Cause.** The Xbox 360 display appears to show the wave number modulo 100. In a public Xbox 360 run to wave 100 the number is two glyphs wide through wave 99 and one glyph wide after it, never three, and all six `wave_fail` frames show one glyph in the ones cell.
@@ -2068,7 +2069,7 @@ accident.
 | ~~**Test the tick-scale fix on the console**~~ | Done Dec 4 and Dec 6 (40 games): the planner's threat step is now 0.996-1.002 of the real one, the choice changes on about 15% of ticks, and projectile deaths per wave do not move. Mean wave 37.1 against 41.7, no gain ([the result](#tickfix-console)). | Closed |
 | ~~**Swarm evasion (G2) on the console**~~ | Closed Dec 13: two `swarm2` sessions after the latch fix, net men +0.00 [−0.19, +0.20] a wave on the waves ending in 9 ([the verdict](#swarm2-verdict)). Earlier: saves 0.2-0.35 deaths on waves 19/29/39 in the lab but is NET-neutral there; console games reach waves 29 and 39 far more often. The first console session (Dec 7) did not test it: the wave latch never reset on the console ([the bug](#swarm-latch-bug), fixed in `4d57a28`). Default off. | Closed |
 | ~~**An opening for the grunt waves modelled on what strong players do**~~ | the operator's description was built and lost in the lab on Dec 7 ([the result](#gruntorbit-round)); the `human` recording idea was withdrawn Dec 13. 19 openings by strong players were measured from video ([the study](#video-study)) and built two ways on Dec 13: a wall circuit ([result](#wall-circuit): the run to the wall kills, 0.1-0.6 more deaths a wave; with G2's escape in front it matches G2) and a herd rollout planner ([result](#herd-rollout): accurate model, matches G2). Five openings end at 0.2-0.4 deaths saved per grunt wave, paid in rescues; the binding limit looks like firepower in the opening seconds. Both are on main, default-off, since 2026-12-15. | Closed for now |
-| **Verify the wave counter past 99, and see whether deep games repeat** | One `base5` game very probably reached W104 with the counter stuck at 99 ([the game](#wave-104-game)); the fix in `r25-20261213` is untested on capture-card pixels. Next: plain `base6` sessions (no knobs, no `--visualize`, build `r26-20261215`, two requested, more welcome): a documented game past wave 100, and whether the deeper tail of Dec 10-13 repeats or was luck. | **A test, not an idea** |
+| **Verify the wave counter past 99, and see whether deep games repeat** | Wave 100 is passed and the goal met, so this is optional. One `base5` game reached W104 with the counter stuck at 99 ([the game](#wave-104-game)); the fix in `r25-20261213` is untested on capture-card pixels. Next: plain `base6` sessions (no knobs, no `--visualize`, build `r26-20261215`): a documented game past wave 100, and whether the deeper tail of Dec 10-13 repeats or was luck. | **A test, not an idea** |
 | **Grunt deaths on the deep brain waves** | Grunts are 12-29% of deaths on waves 25-40 in the lab (ACT 4), more as the waves deepen, and the missile knobs did not touch them. Not looked at yet. | **Low to moderate** |
 | ~~Re-run the wall-repulsion and open-space tests on the fixed farm~~ | Done Nov 13 on the MAME lab: four wall knobs, all lost ([the wall round](#wall-round-nov13)). | Closed |
 | **An exact game model + look-ahead over whole move sequences** | Planned on MAME in July; the data plumbing was built, the model never was. It's the one planner idea aimed at beating the perfect-information bot's late waves. | Low to moderate; weeks of work |

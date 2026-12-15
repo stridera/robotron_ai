@@ -1,4 +1,4 @@
-# Robotron 2084 bot — state of play (updated 2026-12-13)
+# Robotron 2084 bot — state of play (updated 2026-12-15)
 
 A single-page orientation for anyone (or any fresh context) picking this up.
 Facts only; every number below comes from a logged run. The complete history of
@@ -13,8 +13,10 @@ This section is current; sections 00a and below are dated history and keep their
 The experiment-by-experiment record of the last three rounds is in [WHAT_WE_TRIED.md](WHAT_WE_TRIED.md), "The Dec 3-4 round", "The Dec 7 round" and "The Dec 13 round"; the operator's instructions are in
 the round 23 notes, the round 24 notes and the round 25 notes.
 
+**GOAL MET.** The bot passed wave 100 on the real Xbox 360, video only, no knobs (`base5` game of 2026-12-13; confirmed by Strider 2026-12-15). One such game was the finish line. The "Wave 100" achievement did not register because the console was signed in to the wrong profile, so its absence is not evidence against the game. The final wave, 104, comes from the trace count below. Further sessions are optional.
+
 **Status.** The typical console game has not moved: median wave 39 over the 100 earlier base games and 40 in the `base5` session; mean 41.7 over those 100 games. What changed is the top end. Three of the 60 games played Dec 10-13
-(all without `--visualize`) reached wave 80 or more, against one of the 160 before (Fisher p = 0.06), and one `base5` game very probably went past wave 100 (W104, about 90% sure, no picture; below). Whether this is luck, `--visualize` off or the rig's state
+(all without `--visualize`) reached wave 80 or more, against one of the 160 before (Fisher p = 0.06), and one `base5` game went past wave 100 (W104 by the trace count, no picture; below). Whether this is luck, `--visualize` off or the rig's state
 cannot be separated with this data; the knobs and the build are ruled out as the cause because the no-knob session did as well. Swarm evasion was tested properly on the console this round and is closed (net zero). The hardware latency budget is spent (rounds 15-20, below).
 Since November every planner or targeting knob screened in the MAME lab has lost or tied.
 
@@ -42,7 +44,7 @@ Data arrives through Box (`robotron-box-pull`, files land in `~/robotron_box/`; 
 
 **The wave-104 game (`base5` game id `1a2707c22c3`).** The logged wave held 99 for about 175 s (140,325 points, about 12 deaths in that row). Counting wave starts from the trace independently of the HUD (at least 17 ticks with 0-2 enemy boxes, then a full new set; the family reset as a second signal;
 validated on waves 90-99 of the same game, where it finds exactly 10 starts) gives five more waves after 99, matching the ROM cycle in order: 100 brain wave (26 brains, 29 family), 101 ordinary, 102 tank/hulk wave, 103 ordinary, 104 tank/hulk wave.
-Scores at wave starts: 99 at 2,570,025; 100 at 2,592,050; 101 at 2,646,225; 102 at 2,657,525; 103 at 2,677,300; 104 at 2,693,900; game over at 2,710,350, 2311 s into the game. Confidence about 90%. There is no image proof (the 120-death picture cap was spent by game 19;
+Scores at wave starts: 99 at 2,570,025; 100 at 2,592,050; 101 at 2,646,225; 102 at 2,657,525; 103 at 2,677,300; 104 at 2,693,900; game over at 2,710,350, 2311 s into the game. Confidence from the trace alone was about 90%; that the game passed wave 100 was confirmed 2026-12-15. There is no image proof (the 120-death picture cap was spent by game 19;
 the one frame saved in the stretch, `wave_fail_2.png` at true wave 103, shows a single half-drawn glyph). No other game of 220 shows unaccounted wave starts. This is the first console game past wave 100: knobs off, `--visualize` off.
 - **Cause (probable).** The Xbox 360 display appears to show the wave number modulo 100: in a public Xbox 360 run to wave 100 the number is two glyphs wide through wave 99 and one glyph wide after, never three, and all six `wave_fail` frames show one glyph in the ones cell.
   Not conclusive (no readable "0" seen). The old reader dropped a 0 and the forward-only bookkeeper ignored the small values 1-4 as backward.
@@ -79,9 +81,9 @@ at most 4 player shots; the fire direction must be held for 2 polls.
   Why it stops: in 35 of 40 run-phase deaths the model saw no unavoidable contact because it credited the laser with a kill that had not arrived (lab laser, stock fire: 54% of nearest in-lane targets at 0-60 px gone after 3 ticks, 56% at 60-120 px); slower or shorter kill credit did not help (-0.15 to +0.09); after the hand-back 76% of deaths are enforcer bullets at about 11 s.
 - **Branches.** Both merged to main default-off on 2026-12-15 with `BUILD_ID` `r26-20261215` (knobs-off identity proved: 40/40 W19 and 39/39 W39 on the wall branch, 40/40 and 40/40 on the rollout branch; 433 and 452 unit tests pass).
 - **Overall.** Five different grunt-wave openings (breakout, swarm evasion G2, orbit, wall circuit, herd rollout) all end at the same place: 0.2-0.4 deaths saved per grunt wave, paid for in rescues, null over whole games, and net zero on the console for G2.
-  The grunt-wave opening line is closed for now; the binding limit is firepower in the opening seconds, not prediction or path choice. **Not worth doing next:** another opening, planner or path-shape variant for the grunt waves, and a console test of either lab arm. The next console test is unchanged: plain `base6` sessions (below).
+  The grunt-wave opening line is closed for now; the binding limit is firepower in the opening seconds, not prediction or path choice. **Not worth doing next:** another opening, planner or path-shape variant for the grunt waves, and a console test of either lab arm. Plain `base6` sessions are optional (below).
 
-**Next console test (the round 25 notes).** Plain sessions: no knobs, no `--visualize`, tag `base6`, build `r26-20261215` (`r25-20261213` plays the same; check the `[cli] build:` line), extracted into a fresh `C:\robotronai27`; two sessions requested, more welcome. Aims: a documented game past wave 100
+**Optional further sessions (the round 25 notes).** The goal is met; nothing is owed. If the operator runs more, with the right profile signed in: plain sessions: no knobs, no `--visualize`, tag `base6`, build `r26-20261215` (`r25-20261213` plays the same; check the `[cli] build:` line), extracted into a fresh `C:\robotronai27`. Aims: a documented game past wave 100
 (`deep/` frames, the `[hud] wave counter wrapped` line if the screen goes back to 0) and whether the deeper tail repeats or was luck. The `human` session is withdrawn.
 
 **Closed since Dec 7.** Swarm evasion on the console (above). The `--simulate --tag human` recording (withdrawn). The tick fix, the operator's wall-escape/orbit opening and the hulk no-fire knob stay closed as in section 00a. The grunt-wave opening line (wall circuit, herd rollout) is closed for now (above).
