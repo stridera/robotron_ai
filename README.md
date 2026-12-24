@@ -100,8 +100,8 @@ python -m venv .venv
 | It's slow / stuttery | Close other heavy programs; a laptop without an NVIDIA GPU will struggle |
 
 **One more thing — send back the report.** While it plays, the bot writes a
-diagnostics folder at `robotron_ai\logs\hardware_report\`: a small
-`report.json`, a few screenshots, and (since round 15) a per-tick record of
+diagnostics folder at `robotron_ai\logs\sessions\<date>_<time>\`: a small
+`report.json`, the console text (`console_output.txt`), a few screenshots, and (since round 15) a per-tick record of
 everything it saw and did plus the frames around every death. When you're
 done playing, **zip that folder and send it back** — it answers the
 calibration questions (control latency, capture quality, timing) and shows
@@ -215,7 +215,9 @@ Every flag has a sensible per-mode default; you usually only need `--mode` (plus
 | `--probe-capture` | off | Measure every capture backend/format on `--device`, print the best flags, exit |
 | `--fire-alt` / `--no-fire-alt` | on for vision | Fire-direction alternation (see below); on by default for vision since 2026-09-15 |
 | `--no-trace` | off | Hardware: don't write the per-tick decision trace and death-window frames (see below) |
-| `--trace-dir DIR` | `logs/hardware_report` | Hardware: where the trace goes |
+| `--no-deep-proof` | off | Hardware: don't save the `deep/` proof screenshots of deep games. Score/wave tracking, game-over detection and `--games` are unaffected |
+| `--no-session-log` | off | Hardware: write nothing to disk for the run — no session folder, `report.json`, trace, frames, `deep/`, HUD wave logs, `console_output.txt` or rig calibration. The console printout and `--games` work as usual. Implies `--no-trace` and `--no-deep-proof`. An explicit `--hud-log` is still written |
+| `--trace-dir DIR` | session folder | Hardware: where the trace goes |
 | `--death-seconds S` | `4.5` | Hardware: seconds of frames kept before each HUD death report (the collision is ~2-3 s before it) |
 | `--max-deaths N` | `120` | Hardware: stop saving death windows after N (a ten-game console session now has ~320 deaths, so the trace keeps the first 120) |
 | `--capture-backend {auto,msmf,dshow,magewell}` | `auto` | Capture API for the card. `magewell` talks to a Pro Capture card through Magewell's SDK (`pip install pymagewell`), which has a low-latency mode DirectShow cannot reach; `--capture-fourcc`/`--capture-fps` do not apply to it |
@@ -245,7 +247,7 @@ Every flag has a sensible per-mode default; you usually only need `--mode` (plus
 | `--threaded-eye` | off | Capture+inference on a background thread; decisions use the freshest result |
 | `--eye-sync MS` | `55` | Eye-synchronised decisions: after MS ms, decide the moment the next eye sample lands (~14 Hz; vision age 0.82 → 0.51 ticks on the emulator). On by default since the 2026-09-04 factorial: deaths/wave 1.10 vs 1.20 (p=0.005). `--eye-sync 0` restores the fixed 15 Hz clock |
 | `--hold-action N` | `4` | On a blind tick repeat the last stick command for up to N ticks instead of stopping. Flat alone, but eye-sync + hold-action 4 was the best arm of the factorial (NET lives/wave +0.086 vs −0.086 base, 14/20 games reached the W26 cap vs 6/20). `--hold-action 0` disables |
-| `--hud-log PATH` | `logs/hud_waves.jsonl` | Hardware: per-wave JSONL from HUD OCR (ab_yolo-compatible) |
+| `--hud-log PATH` | `hud_waves.jsonl` in the session folder | Hardware: per-wave JSONL from HUD OCR (ab_yolo-compatible). Each session has its own file; name a fixed path to keep one file that accumulates across runs |
 | `--visualize` / `--show-overlay` | off | Live annotated overlay window (see below) |
 | `--simulate` | off | Don't open real devices — print output (testing) |
 | `--debug` | off | Verbose per-tick output |
@@ -393,6 +395,12 @@ calibration alone stays in `logs/hardware_report/` so the next run finds it):
   icons update), which is why the window is that long. ~190 MB of RAM for
   the ring, ~4 MB of disk per death, at most `--max-deaths` windows.
 - `trace_summary.json` — counts, bytes, and any recording error.
+- `console_output.txt` — everything the bot printed (stdout and stderr,
+  including the lines before the folder was made, and the traceback if it
+  crashed). Messages that native libraries write directly to the console are
+  not in it. A run that fails during startup still leaves a folder with this file.
+- `hud_waves.jsonl` — one row per wave read off the HUD (unless `--hud-log`
+  names another path).
 - `deep/` (round 25) — full-resolution PNG proof that a game went deep, so a
   wave-100 game is never again known only from a log line. One frame ~2.5 s
   into every newly accepted wave >= 90, the frame on which a wave >= 100 is
@@ -400,6 +408,7 @@ calibration alone stays in `logs/hardware_report/` so the next run finds it):
   last frame with a readable HUD (`_final`) and the frame at game over
   (`_gameover`). Named `<game>_w<wave>_s<score>_<kind>.png`; at most 400 files per
   session; written by a background thread, so it cannot stall the decision loop.
+  `--no-deep-proof` turns these screenshots off.
   Next to the wave log, `hud_waves_raw.jsonl` holds the raw, un-debounced wave
   reads (with the x-span of every glyph in the wave strip) whenever the accepted
   wave is >= 90 or a read was refused, and the console prints
@@ -584,6 +593,7 @@ robotron_ai/
   hud_ocr.py      HUD OCR: score/wave/lives off the video feed + bookkeeping
   knobs.py        engine knob registry: --knob / config "knobs" -> environment before the engine loads; --list-knobs
   magewell.py     capture through Magewell's SDK (--capture-backend magewell), the card's low-latency mode
+  console_log.py  copy of the console into <session>/console_output.txt
   telemetry.py    hardware report: per-session folders (logs/sessions/<stamp>_<tag>), report.json, rig calibration
   trace.py        per-tick decision trace + death windows;  trace_report.py reads a session folder
   tools/          measurement and analysis: capture/control latency, compare_sessions (A/B verdicts), pad tools

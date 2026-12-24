@@ -608,18 +608,28 @@ class TickDurations:
 
 
 # ── Hardware game loop (vision only, no memory) ─────────────────────────────
-def console_knob_resets(brain, bookkeeper, prev):
+def console_knob_resets(brain, bookkeeper, prev, raw=None):
     """Per-wave / per-death reset of the default-off knobs' state on the console path, which (unlike the lab's
     play_memory_game) never calls brain.reset() mid-game. `prev` = (wave, deaths) as of the last call, (None, 0)
     at the start; returns the new pair. A change of the bookkeeper's debounced wave from a known value ->
     brain.reset_knob_state(new_wave=True); a rise of its death count (the 'death' event) on the same wave ->
-    new_wave=False. Only knob-owned state is touched (never the velocity tracker / coaster / last_mv)."""
+    new_wave=False. Only knob-owned state is touched (never the velocity tracker / coaster / last_mv).
+
+    The wave also goes to brain.set_wave() for the wave-dependent knobs (engine/tactics.py), but only while it is
+    trustworthy: `raw` = the last wave number the HUD reader actually saw (None = none yet in this game) must
+    agree with the debounced wave (mod 100, the console counter wraps) and no game over may be showing. Anything
+    else is None, which leaves those knobs off."""
     wave, deaths = bookkeeper.wave, bookkeeper.deaths
     pwave, pdeaths = prev
     if pwave is not None and wave is not None and wave != pwave:
         brain.reset_knob_state(new_wave=True)
     elif deaths > pdeaths:
         brain.reset_knob_state(new_wave=False)
+    set_wave = getattr(brain, "set_wave", None)
+    if set_wave is not None:
+        known = (wave is not None and raw is not None and raw % 100 == wave % 100
+                 and not getattr(bookkeeper, "game_over_fired", False))
+        set_wave(wave if known else None)
     return (wave if wave is not None else pwave), deaths
 
 
@@ -674,6 +684,7 @@ def play_vision_game(brain, perception, controller, *, hz: float = 15.0,
     prev_go = False
     nav_fails = 0       # consecutive failed recoveries -> escalate to escape
     knob_prev = (None, 0)   # bookkeeper (wave, deaths) at the last console_knob_resets
+    hud_raw = None          # last wave number the HUD reader saw (it blinks: None reads keep it)
     trace_summary = None
     try:
         while True:
@@ -732,7 +743,11 @@ def play_vision_game(brain, perception, controller, *, hz: float = 15.0,
                     and n % hud_every == 0 and frame is not None):
                 r = hud_reader.read(frame)
                 bookkeeper.feed(r, player_visible=(obs.player is not None))
-                knob_prev = console_knob_resets(brain, bookkeeper, knob_prev)
+                if r.get("wave") is not None:
+                    hud_raw = r["wave"]
+                elif r.get("wave_zero"):
+                    hud_raw = 0
+                knob_prev = console_knob_resets(brain, bookkeeper, knob_prev, hud_raw)
                 if telemetry is not None:
                     telemetry.hud(r, frame)
                 # Deaths need no input (the game respawns automatically; the
@@ -769,6 +784,8 @@ def play_vision_game(brain, perception, controller, *, hz: float = 15.0,
                 if bookkeeper.game_over_fired and loop_games:
                     controller.neutral()
                     brain.reset()
+                    hud_raw = None          # the next game's wave is unknown until it is read
+                    getattr(brain, "set_wave", lambda w: None)(None)
                     perception.reset()
                     ok = ensure_game_running(
                         perception, hud_reader, controller,

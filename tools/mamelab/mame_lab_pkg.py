@@ -73,13 +73,31 @@ def packet_entities(packet):
     return out
 
 
-def detections(ents, rng):
+# The lab reports a sprite's top-left corner (blitter destination). So, in effect, does the console: the
+# detector's box centre sits a fixed distance from the sprite's left edge and top whatever the sprite's size,
+# so LAB_ELEC_CENTRE=0 (the default) is the console stand-in. LAB_ELEC_CENTRE=1 instead reports electrodes of
+# other sizes than 10x9 as a detector with centred boxes would: shifted by the difference between this wave's
+# centre offset and the standard sprite's (FSM_ELEC_EXTENTS then does not shift them again). Same for both
+# arms; draws no random numbers.
+ELEC_CENTRE = os.environ.get("LAB_ELEC_CENTRE", "0") == "1"
+ELEC_SHAPE = ((10, 9), (10, 9), (10, 9), (10, 9), (6, 9), (10, 9), (10, 9), (10, 10), (10, 9), (18, 7))
+
+
+def elec_shift(wave):
+    w, h = ELEC_SHAPE[(wave - 1) % 10] if wave >= 1 else (10, 9)
+    return (w - 10) / 2.0 * 2.375, (h - 9) / 2.0 * 2.3
+
+
+def detections(ents, rng, wave=0):
     """Memory read -> YOLO-like detections [(x, y, name)] in planner pixels:
     gaussian position noise and per-entity miss rate (no velocities, no ids:
     the brain's own VelocityTracker / ProjectileCoaster supply those)."""
     out = []
     for _addr, name, gx, gy in ents:
         x, y = _gxgy_to_pixel(gx, gy)
+        if ELEC_CENTRE and name == "Electrode":
+            dx, dy = elec_shift(wave)
+            x, y = x + dx, y + dy
         if NOISE > 0:
             x += rng.gauss(0, NOISE)
             y += rng.gauss(0, NOISE)
@@ -87,6 +105,25 @@ def detections(ents, rng):
             continue
         out.append((x, y, name))
     return out
+
+
+def _mikey_diag(env, brain):
+    """LAB_MIKEY_DIAG=1 (needs the patched server): compare the Mikey that FSM_MIKEY_LAST marked with the
+    object in the first family-list slot ($B354, what every brain targets at the wave start). Reads only;
+    counters only."""
+    m = getattr(getattr(brain, "tactics", None), "marked", None)
+    if m is None or m.miss:
+        return
+    raw = startwave.peek(env._bridge, 0xB354, 2)
+    addr = (raw[0] << 8) | raw[1]
+    st = brain.save_stats
+    for a, n, gx, gy in packet_entities(env._last_packet):
+        if a == addr:
+            x, y = _gxgy_to_pixel(gx, gy)
+            k = "tk_ml_diag_right" if (x - m.x) ** 2 + (y - m.y) ** 2 <= 30.0 ** 2 else "tk_ml_diag_wrong"
+            st[k] = st.get(k, 0) + 1
+            return
+    st["tk_ml_diag_gone"] = st.get("tk_ml_diag_gone", 0) + 1
 
 
 def dump_wave_state(env, path, game_id, kind, wave, h, ents, step):
@@ -145,6 +182,7 @@ def play_game(env, brain, arm, game_id, out_path, stepcap, rng, cap_wave,
     wall = wallstats.WallTracker(game_id)            # wall-death instrument (docs/MAME_LAB.md)
     ept = trace_ep.EpTrace(game_id) if TRACE else None   # LAB_TRACE=1: per-tick trace (off by default; trace_ep.py)
     last_cmd = 0
+    mikey_diag = os.environ.get("LAB_MIKEY_DIAG", "0") == "1" and bool(start_wave or dump_path)
     save0 = dict(getattr(brain, 'save_stats', {}))   # FSM_SAVE_GRUNT counters at game start
     while steps < stepcap:
         packet = env._last_packet
@@ -156,7 +194,7 @@ def play_game(env, brain, arm, game_id, out_path, stepcap, rng, cap_wave,
         if dump_path and want_play_dump and saw_transition and h["game_state"] == 0:   # first in-play tick of a wave
             dump_wave_state(env, dump_path, game_id, "play", prev_wave, h, ents, steps)
             want_play_dump = False
-        hist.append(detections(ents, rng))
+        hist.append(detections(ents, rng, prev_wave))
         px, py = _gxgy_to_pixel(h["player_x"], h["player_y"])
         if h["game_state"] == 0:
             wall.tick(prev_wave, px, py)
@@ -167,7 +205,10 @@ def play_game(env, brain, arm, game_id, out_path, stepcap, rng, cap_wave,
             age_ticks = ((len(hist) - 1) * TICK_SCALE) if K else 0.0
             brain.lag_ticks = (age_ticks if COMP else 0.0) + LAG
             brain.last_mv = last_mv
+            getattr(brain, 'set_wave', lambda w: None)(prev_wave)     # the console's HUD wave number
             mv, fr = brain.decide((px, py), hist[0])
+            if mikey_diag and h["game_state"] == 0:
+                _mikey_diag(env, brain)
             last_mv = mv
             action = (mv, fr)
         if ept is not None and h["game_state"] == 0:
@@ -276,6 +317,7 @@ def main():
     # Console wiring (cli.py): lag/lead from config, coaster on for vision.
     brain = brain_mod.ChampionBrain(lag_ticks=LAG, player_lead_ticks=LEAD,
                                     vel_ema_alpha=VEL_ALPHA, use_coaster=True)
+    brain.elec_centred = ELEC_CENTRE                  # already shifted here: FSM_ELEC_EXTENTS must not
     for k, v in os.environ.items():                   # FSM constants, as mame_lab.py
         if k.startswith("FSM_OVERRIDE_"):
             setattr(fsm, k[len("FSM_OVERRIDE_"):], float(v))

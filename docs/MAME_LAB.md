@@ -392,3 +392,108 @@ Tools for the round that tested the operator's grunt-wave opening (`WHAT_WE_TRIE
 
 * `engine/herd_model.py` (expected-motion model of the grunt herd, validated by `tools/mamelab/herd_validate.py DIR... [--kp]`: position error of predicted vs tracked grunts along the bot's real path, density and contact prediction) and `engine/herd_rollout.py` (beam search over macro-moves with the herd, the laser and the player simulated per node), reached through `FSM_WALLC=1 FSM_WALLC_RUN=2` (rollout until the player is at a wall with the pack on one side, then the circuit; back to the rollout when enclosed) or `RUN=3` (rollout all wave while grunts > K). Knobs `FSM_ROLLOUT_*` (default off, `knobs.py`); `FSM_ROLLOUT_AGE=N` hands the escape to the stock FSM / swarm evade (RUN=0 behaviour) after N ticks. `tools/mamelab/rollout_bench.py DIR` times the planner on real lab scenes (run it pinned: `taskset -c N`).
 * Measured in the lab: a grunt's move probability per tick depends on the KILLS so far (0.05 with none, 0.22 after 6-9, 0.27 after 10-14, then ~0.29), not on the wave age; the laser removes the nearest lane grunt within 3 ticks 54% of the time at 0-60 px and 31% at 60-120 px. Results: `results/dec13/gruntrollout/PROGRESS.md`.
+
+## Electrode centres, Mikey diagnostic and split-host pairing (2026-12-23)
+
+* **The lab reports top-left corners.** Positions come from the object's blitter destination, so a sprite's position is its
+  top-left corner. So, in effect, does the console: the detector's box centre sits a fixed distance from the sprite's left
+  edge and top whatever the sprite's size (measured below), not at the sprite's centre. Ordinary sprites are close enough in
+  size for this not to matter much between them. It does for the electrodes of waves 10, 20, ... (18x7 ROM px against 10x9):
+  both lab and console report them 4 ROM px left of where an ordinary electrode would be relative to its picture (checked on
+  300 wave-10 episodes: at deaths with an electrode as the only nearby object, signed `electrode.x - player.x` runs from -18
+  to 0 ROM px, i.e. the picture extends to the right of the reported point).
+* **`LAB_ELEC_CENTRE=0` (default) is the console stand-in.** `LAB_ELEC_CENTRE=1` shifts electrode detections as a detector
+  with centred boxes would report them (wave 10x: +4, -1 ROM px; wave x5: -2, 0; wave x8: 0, +0.5); the brain then does not
+  shift them again (`brain.elec_centred`). The Dec 23 knob runs used 1 on both arms. An earlier version of this note asked
+  for that in any test of `FSM_ELEC_EXTENTS`; that was wrong.
+* `LAB_MIKEY_DIAG=1` (start-wave runs): counts whether the Mikey that `FSM_MIKEY_LAST` marked is the object in the first
+  family-list slot (`$B354`), in the walllog `save` record (`tk_ml_diag_right / _wrong / _gone`). Reads only.
+* `tools/mamelab/mame_lab_pkg.py` now calls `brain.set_wave()` with the RAM wave number before each decision.
+* Arm B of a pair can run alone on another host: trial seeds depend on the trial number only, so a knob arm run with
+  `--only-a --a-env KNOB --port-base <base+2000>` under its own arm name pairs with a `--only-a` base run by trial.
+
+### Results of the five target-choice knobs (2026-12-23)
+
+`--act-frames 4`, `LAB_ELEC_CENTRE=1`, arm minus base, paired, 95% bootstrap. Screens: one-wave episodes, 300 per wave,
+pooled over the knob's waves, seed base 20261223, NET = score / 25000 - deaths per episode. Whole games: W5-25 band,
+about 900 per arm against a common base of 1,200, seed base 20261224. Fresh: seed base 77001223, about 900 per arm.
+The plan said 1,200 whole games per arm; they were trimmed to 900 to limit wall time (half-width about 0.015 NET).
+
+| knob (value) | screen NET | whole NET | fresh NET | fresh, or whole where not rerun: deaths/w, rescues/w, mean max wave |
+|---|---|---|---|---|
+| `FSM_ELEC_EXTENTS=1` | +0.016 [-0.052, +0.085] | -0.000 [-0.014, +0.014] | not run | +0.005, +0.03, -0.42 |
+| `FSM_HULK_CLUSTER=70` | +0.046 [-0.025, +0.117] | not run | not run | |
+| `FSM_HULK_CLUSTER=70 FSM_HULK_CLUSTER_FAM=1` | +0.073 [-0.002, +0.151] | +0.032 [+0.017, +0.047] | +0.009 [-0.006, +0.024] | -0.019 [-0.032, -0.006], -0.05, +0.30 |
+| `FSM_FAM_CLUSTER=1` / `=2` | +0.029 / +0.039 | `=2`: -0.001 [-0.016, +0.014] | not run | +0.010, +0.05, -0.02 |
+| `FSM_ENDGAME_FOCUS=6` / `=12` | +0.022 / +0.004 | `=6`: +0.004 [-0.011, +0.021] | -0.017 [-0.031, -0.002] | -0.021, -0.30, -0.56 |
+| `FSM_MIKEY_LAST=1` (`_BRAINS` 1 / 5) | -0.010 / -0.013 | 1: +0.006 [-0.006, +0.018] | +0.003 [-0.009, +0.015] | -0.004, +0.01, +0.10 |
+
+No arm was confirmed on that pass; all five stay default off. Parity (all off against the previous build): 20 of 20 natural games
+identical, and 20 of 20 with `LAB_ELEC_CENTRE=1`. History and reading: `WHAT_WE_TRIED.md`, "The Dec 23 round".
+The `FSM_ELEC_EXTENTS` row tested the wrong thing (centred electrode positions, and a knob that only widened them); see
+"Electrode knob under the console's anchoring" below.
+
+### Deciding run for the hulk knob (2026-12-23/24)
+
+`FSM_HULK_CLUSTER=70 FSM_HULK_CLUSTER_FAM=1` against base, whole games, `--act-frames 4`, `LAB_ELEC_CENTRE=1`, unused seed
+bases 515200001 (minastirith) and 626300003 (gondor), 1,010 games per arm on each; plan written before the run, no
+extensions. The estimate pools this run with the earlier fresh-seed run (77001223); the whole-game run that selected the
+arm (20261224) is left out. Bootstrap resamples pairs within each run.
+
+| arm - base | fresh (892) | deciding (2,011) | estimate, pooled (2,903) |
+|---|---|---|---|
+| NET / wave | +0.009 [-0.006, +0.024] | +0.028 [+0.017, +0.039] | +0.022 [+0.013, +0.031] |
+| deaths / wave | -0.019 [-0.032, -0.006] | -0.032 [-0.041, -0.023] | -0.028 [-0.035, -0.021] |
+| rescues / wave | -0.05 [-0.12, +0.02] | +0.00 [-0.04, +0.05] | -0.01 [-0.05, +0.02] |
+| score / wave | -237 [-457, -21] | -106 [-255, +47] | -145 [-267, -23] |
+| score / game | +3,200 [-12,000, +17,900] | +19,800 [+9,900, +30,000] | +14,700 [+6,400, +22,900] |
+| mean max wave | +0.30 [-0.28, +0.86] | +0.96 [+0.57, +1.36] | +0.76 [+0.44, +1.08] |
+
+ACT 8 check (seed base 737400007, 608 pairs, reported separately; every other run here was ACT 4): NET -0.000
+[-0.017, +0.016], deaths/wave -0.002 [-0.019, +0.014], rescues/wave +0.01 [-0.08, +0.10], mean max wave +0.17
+[-0.36, +0.73] (base NET -0.241, deaths 1.19, wave 13.1). No harm; the ACT 4 gain does not show at this setting. (The first
+ACT 8 job was killed by the shell's time limit and rerun from the start with the same seeds; the 947 games both finished
+are identical.)
+
+### Console checks for these knobs (2026-12-24)
+
+* **Wave number.** `harness.console_knob_resets` now calls `brain.set_wave()` on every HUD read: the bookkeeper's wave while
+  the latest wave digit read agrees with it (modulo 100) and no game over is showing, else None (knobs off). It is cleared on
+  a restart. Tests: `tests/test_console_wave_reset.py`.
+* **Replay** (hulk knob off and on over 308,894 logged ticks of `20261223_0809_final` and `20261215_0742_base6`, teacher
+  forced): move differs on 4.8% of ticks (10.7% near a hulk pair, 0.74% elsewhere), fire on 1.4%; no extra reversals or
+  stands. Brain time per tick on an idle host: median 0.84 ms off,
+  0.92 on, p99 1.50 / 1.65, none over 57 ms (39,015 ticks).
+* **Electrodes and box anchoring on real pixels.** Sprites found by their pixels on waves 10-50 and 90, boxes matched one
+  to one: the detector (`weights/robotron.pt`) boxes 817 of 818 18x7 electrodes, confidence about 1. (An earlier version of
+  this note said 60%: a matching error, which accepted a box only within half the sprite's height.) The box is anchored to
+  the sprite's left edge and top, not its centre: box centre - left edge is 10.2 px (1280x720 frame) for the 18x7 and for
+  ordinary electrodes, 5 to 10 px for the other classes with clean blobs (sprite widths 15 to 35 px), and box centre - top
+  at mid screen is 18.2 to 18.5 px for electrodes, grunts, hulks, family, enforcers, tanks, brains and the player. So the
+  wide electrode's box sits 10.8 px = 4 ROM px left of an ordinary one's relative to its picture, as in the lab.
+* **Height-dependent vertical offset.** The box centre drifts up by 0.030 px for each px further down the screen (about +8
+  to -7 px top to bottom against its mid-screen place), for every class and the player (-0.029 to -0.031; 277 to 3,402
+  boxes a class). Between nearby objects it therefore cancels except for 3% of their vertical separation; against the fixed
+  walls it does not. Enforcer bullets are the exception (45 boxes: no drift, and 13 px higher relative to their sprite than
+  the others at mid screen). Reported only; nothing changed.
+
+### Electrode knob under the console's anchoring (2026-12-24)
+
+`FSM_ELEC_EXTENTS` now also moves this wave's electrodes to their centre (half the size difference from 10x9: +4, -1 ROM
+px on waves x0, -2 on x5, +0.5 down on x8), then treats the part beyond 10x9 as solid. `FSM_ELEC_EXTENTS=1` against base,
+`LAB_ELEC_CENTRE=0` on both, `--act-frames 4`, unused seeds, plan written before the run, one arm, no extensions. Knobs off
+is identical to the previous build (20 of 20 natural games with `LAB_ELEC_CENTRE` 0, and 20 of 20 with 1).
+
+| arm - base | one-wave episodes, W10/20/30/40 (7,993 pairs) | whole games, W5-25 (903 pairs) |
+|---|---|---|
+| NET / wave | +0.012 [-0.015, +0.039] | -0.006 [-0.020, +0.009] |
+| deaths | -0.029 [-0.052, -0.006] an episode (base 1.85) | +0.005 [-0.008, +0.018] a wave (base 1.10) |
+| electrode deaths | -0.037 [-0.044, -0.030] an episode (0.078 to 0.042) | -0.068 [-0.122, -0.014] a game (0.36 to 0.29) |
+| rescues | -0.09 [-0.17, -0.02] an episode | +0.02 [-0.04, +0.09] a wave |
+| mean max wave | | -0.18 [-0.71, +0.35] |
+
+NET by wave: W10 -0.033 [-0.080, +0.017], W20 +0.009 [-0.043, +0.058], W30 +0.030 [-0.024, +0.083], W40 +0.044
+[-0.015, +0.103] (2,000 pairs each). The knob does what it is for (electrode deaths on these waves fall by almost half), but
+they are about 4% of the deaths there and no NET gain is established. Stays default off. An electrode death here is a death
+whose nearest non-family entity is an electrode, measured between top-left corners, so some collisions with a wide
+electrode are probably counted under another enemy.

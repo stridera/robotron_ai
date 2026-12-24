@@ -81,7 +81,7 @@ When you want my read on something, zip the session folders in question
 (`report.json`, `decisions.jsonl.gz`, `trace_summary.json` and
 `rig_calibration.json` are what I use; the `deaths/` frames are 500 MB and
 only matter when the question is about specific deaths) and send them with
-the console text.
+`console_output.txt` (the console text, saved in the same folder).
 
 The base command, as of this build:
 

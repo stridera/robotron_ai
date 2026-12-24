@@ -495,7 +495,7 @@ class VisionBookkeeper:
                'src': 'hud_ocr'}
         if self.log_path:
             try:
-                os.makedirs(os.path.dirname(self.log_path), exist_ok=True)
+                os.makedirs(os.path.dirname(self.log_path) or ".", exist_ok=True)
                 with open(self.log_path, "a") as f:
                     f.write(json.dumps(rec) + "\n")
             except OSError:

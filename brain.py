@@ -53,6 +53,7 @@ VISION_FIRE_ALT_R = 400.0   # fire-alternation second-target radius (proxy plate
 VISION_FIRE_FALLBACK_REACH = 250.0
 VISION_SKIP_RECEDING = True
 from .engine import spare_grunt as sg                         # noqa: E402
+from .engine import tactics as tk                             # noqa: E402  (default-off target-choice knobs)
 from . import coords                                          # noqa: E402
 
 # ── Behaviour knobs (2026-11; FIRE_FALLBACK_REACH and SKIP_RECEDING are vision defaults, see ChampionBrain.__init__) ─────────────
@@ -338,6 +339,9 @@ class ChampionBrain:
         self.save_stats = {}              # lifetime counters for the lab (never read by the decision)
         self.breakout = go.Breakout(self.save_stats)     # FSM_BREAKOUT / FSM_SWARM_EVADE (engine/grunt_open.py); idle unless a knob is on
         self.spare = sg.SpareGrunt(self.save_stats)   # FSM_SPARE_GRUNT state machine (engine/spare_grunt.py)
+        self.wave = None                  # set_wave(); None = unknown, wave-dependent knobs stay off
+        self.elec_centred = False         # True = the source already reports electrode centres (FSM_ELEC_EXTENTS)
+        self.tactics = tk.Tactics(self.save_stats)    # engine/tactics.py; idle unless a knob is on
         self._save_reset()
         self._setup_fsm(debug)
 
@@ -362,6 +366,11 @@ class ChampionBrain:
         if debug:
             print(f"[brain] evolved params loaded from {os.path.basename(p)}")
 
+    def set_wave(self, wave):
+        """The wave number being played (lab: the RAM value; console: the HUD bookkeeper's). None or < 1 =
+        unknown. Read only by the default-off knobs of engine/tactics.py."""
+        self.wave = int(wave) if wave is not None and wave >= 1 else None
+
     def reset(self, new_wave=True):
         """Clear cross-tick state (call on death / wave change). new_wave=False on a death WITHIN the wave: only
         FSM_SWARM_EVADE_WAVE_NG's per-wave grunt latch keeps its value (a plain reset() counts as a new wave)."""
@@ -383,6 +392,7 @@ class ChampionBrain:
         cp.reset_wall_state()                 # FSM_WALL_LEAVE dwell / leaving mode
         self.breakout.reset(new_wave)         # grunt-opening knobs: forget the committed corridor (and the wave latch on a new wave)
         cp.reset_dither_state()               # VSEARCH_ANTI_DITHER: forget the last heading
+        self.tactics.reset()                  # family / brain tracks and targets (engine/tactics.py)
 
     def note_death(self):
         """Lab hook, called by the harness just before reset() on a death (counter only): which save mode
@@ -650,6 +660,12 @@ class ChampionBrain:
             set_fire_exclude(protected)
             if save == 1:       # the FSM must not see the grunts it is meant to spare
                 sel = [s for s in sel if (s[0], s[1], s[2]) not in protected]
+        fsm.ELEC_EXCESS = cp.ELEC_EXCESS = tk.elec_excess(self.wave)
+        fsm.FOCUS = None
+        if cp.ELEC_EXCESS is not None and any(s[2] == "Electrode" and d2(s) <= 80.0 ** 2 for s in sel):
+            self.save_stats["tk_elec_near"] = self.save_stats.get("tk_elec_near", 0) + 1    # lab counter
+        if tk.active():
+            sel, fsm.FOCUS = self.tactics.update(px, py, others, sel, self.wave)
         fsm.CTX = self._fire_context(sel, px, py) if (fsm.HULK_CLOSING or fsm.SKIP_RECEDING or fsm.SPARK_PERP) else None
         data = [(px, py, "Player")] + [(s[0], s[1], s[2]) for s in sel]
         try:
@@ -727,6 +743,11 @@ class ChampionBrain:
                     if v_:
                         self.save_stats["bo_fire_kept_" + k_] = self.save_stats.get("bo_fire_kept_" + k_, 0) + v_
                     cp.FIRE_CHANGES[k_] = 0
+        if cp.HULK_CLUSTER > 0:     # lab counters of the planner's hulk-cluster veto
+            for k_, v_ in cp.HC_STATS.items():
+                if v_:
+                    self.save_stats["tk_hc_" + k_] = self.save_stats.get("tk_hc_" + k_, 0) + v_
+                    cp.HC_STATS[k_] = 0
         if go.BREAKOUT or go.ORBIT or go.wcm.WALLC:
             mv = self.breakout.post(mv)
         if save != 2 and mk.active():
@@ -807,6 +828,11 @@ class ChampionBrain:
         sprites = [(plx, ply, "Player", 0.0, 0.0)] \
             + [clamp(x, y, n, vx, vy) for (x, y, n), (vx, vy) in zip(cur, vels)] \
             + [clamp(x, y, n, vx, vy) for (x, y, n, vx, vy) in tracked]
+        # FSM_ELEC_EXTENTS: this wave's electrodes to their centre. After the velocity tracker, which therefore
+        # never sees a jump when the wave becomes known or unknown.
+        shift = None if self.elec_centred else tk.elec_shift(self.wave)
+        if shift is not None:
+            sprites = [(s[0] + shift[0], s[1] + shift[1]) + s[2:] if s[2] == "Electrode" else s for s in sprites]
         mv, fr = self._champion_action(sprites)
         self.last_mv = mv
         return mv, fr

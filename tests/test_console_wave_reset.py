@@ -8,6 +8,8 @@ harness.console_knob_resets() calls it from the bookkeeper's debounced wave / de
   (b) knobs off: calling reset_knob_state at arbitrary ticks never changes a (move, fire) decision
   (c) play_vision_game really calls the hook: wave change -> new_wave=True, death -> new_wave=False, and a real
       brain's latch is cleared through the loop, driven with stub perception / controller / bookkeeper
+  (d) the same hook passes the wave to brain.set_wave() for the wave-dependent knobs, and None whenever the wave is
+      unknown, contradicted by the latest HUD read (misread, stuck or late bookkeeper) or the game is over
 
     python -m unittest robotron_ai.tests.test_console_wave_reset -v
 """
@@ -18,6 +20,7 @@ from .. import brain as brain_mod
 from .. import harness
 from ..engine import clearance_planner as cp
 from ..engine import grunt_open as go
+from ..engine import tactics as tk
 from ..perception import Observation
 from . import test_behaviour_knobs as tb
 from . import test_grunt_open as tg
@@ -247,6 +250,112 @@ class VisionLoopHookTest(unittest.TestCase):
         finally:
             tg._off()
             tb._all_off()
+
+
+class _WaveBrain(_Brain):
+    def set_wave(self, wave):
+        self.calls.append(("wave", wave))
+
+
+class WavePassTest(unittest.TestCase):
+    def _wave(self, bk, raw):
+        b = _WaveBrain()
+        harness.console_knob_resets(b, bk, (bk.wave, bk.deaths), raw)
+        self.assertEqual([c[0] for c in b.calls], ["wave"])
+        return b.calls[0][1]
+
+    def test_wave_only_when_the_latest_read_agrees(self):
+        self.assertEqual(self._wave(_Bk(wave=10), 10), 10)
+        self.assertIsNone(self._wave(_Bk(wave=None), None))
+        self.assertIsNone(self._wave(_Bk(wave=None), 10))
+        self.assertIsNone(self._wave(_Bk(wave=10), None))   # nothing read yet (after a restart)
+        self.assertIsNone(self._wave(_Bk(wave=10), 11))     # next wave on screen, bookkeeper not through
+        self.assertIsNone(self._wave(_Bk(wave=30), 20))     # accepted a wrong jump / stuck
+        self.assertIsNone(self._wave(_Bk(wave=11), 1))      # "11" read as its prefix
+        self.assertEqual(self._wave(_Bk(wave=103), 3), 103)     # counter shown modulo 100
+        self.assertEqual(self._wave(_Bk(wave=100), 0), 100)
+
+    def test_game_over_is_unknown(self):
+        bk = _Bk(wave=20)
+        bk.game_over_fired = True
+        self.assertIsNone(self._wave(bk, 20))
+
+    def test_wave_follows_the_reset(self):
+        b, bk = _WaveBrain(), _Bk(wave=10)
+        harness.console_knob_resets(b, bk, (9, 0), 10)
+        self.assertEqual(b.calls, [("knob", True), ("wave", 10)])
+
+    def _drive(self, brain, reads, hud, n=30, **kw):
+        """play_vision_game with `reads(i)` = the HUD reader's raw wave and `hud(i)` = (bookkeeper wave, game over)."""
+        script = [((100.0, 100.0), [(150.0, 100.0, "Electrode")], _frame(i)) for i in range(n)]
+        perception = FakePerception(script)
+        bk = FakeBookkeeper()
+        bk.wave = None
+
+        class HudReader:
+            def read(self, frame):
+                bk.wave, bk.game_over_fired = hud(perception.i)
+                return dict(score=0, wave=reads(perception.i), lives=3, conf=1.0)
+
+        def perceive(state, _p=perception.perceive):
+            if perception.i >= len(script):
+                raise KeyboardInterrupt
+            return _p(state)
+        perception.perceive = perceive
+        orig = harness.ensure_game_running
+        harness.ensure_game_running = lambda *a, **k: True
+        try:
+            with self.assertRaises(KeyboardInterrupt):
+                harness.play_vision_game(brain, perception, FakeController(), hz=15.0, bookkeeper=bk,
+                                         hud_reader=HudReader(), **kw)
+        finally:
+            harness.ensure_game_running = orig
+
+    def _waves(self, b):
+        return [c[1] for c in b.calls if c != "reset" and c[0] == "wave"]
+
+    def test_loop_passes_the_wave_and_blanks_keep_it(self):
+        b = _WaveBrain()
+        # HUD read every 3rd tick: 9 blanks on every other read, then a misread, then 9 again
+        reads = lambda i: (1 if 18 <= i < 21 else (None if (i // 3) % 2 else 9))   # noqa: E731
+        self._drive(b, reads, lambda i: (9, False))
+        w = self._waves(b)
+        self.assertIsNone(w[0])                     # the first read is a blank: nothing seen yet
+        self.assertEqual(w[1:5], [9, 9, 9, 9])
+        self.assertEqual(w.count(None), 3)          # that, the misread and the blank after it
+        self.assertEqual(w[-2:], [9, 9])
+
+    def test_loop_restart_forgets_the_wave_until_it_is_read(self):
+        b = _WaveBrain()
+        reads = lambda i: (20 if i < 12 else None)   # noqa: E731  no wave digit after the game over
+        self._drive(b, reads, lambda i: (20, 12 <= i < 15), loop_games=True)
+        w = self._waves(b)
+        self.assertEqual(w[0], 20)
+        self.assertEqual(set(w[w.index(None):]), {None})
+        self.assertIn("reset", b.calls)
+
+    def test_loop_real_brain_electrode_shape_needs_a_known_wave(self):
+        orig = tk.ELEC_EXTENTS
+        tk.ELEC_EXTENTS = 1.0
+        try:
+            b = _brain()
+            seen = []
+            real = b.decide
+
+            def decide(player, ents):
+                r = real(player, ents)
+                seen.append((b.wave, cp.ELEC_EXCESS is not None))
+                return r
+            b.decide = decide
+            reads = lambda i: (10 if i < 18 else 11)   # noqa: E731
+            self._drive(b, reads, lambda i: (10 if i < 24 else 11, False))
+            self.assertEqual(seen[0], (None, False))        # before the first HUD read
+            self.assertIn((10, True), seen)                 # wave 10: the 18x7 electrode
+            self.assertEqual(seen[19], (None, False))       # 11 on screen, bookkeeper still says 10
+            self.assertEqual(seen[-1], (11, False))         # wave 11: ordinary shape
+        finally:
+            tk.ELEC_EXTENTS = orig
+            cp.ELEC_EXCESS = None
 
 
 if __name__ == "__main__":

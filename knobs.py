@@ -220,6 +220,21 @@ REGISTRY = OrderedDict([
                                   "while the last heading is safe and the new one does not beat it by the margin")),
     ("VSEARCH_ANTI_DITHER_MARGIN", ("12", "px of clearance the new heading must beat the last one by to be allowed")),
     ("VSEARCH_ANTI_DITHER_NG", ("0", "N, 0 = always. Anti-dither only with >= N grunts within 150 px")),
+    # ── target choice (engine/tactics.py, planner, FSM; 2026-12-23). The wave-number ones need brain.set_wave ──
+    ("FSM_ELEC_EXTENTS", ("0", "k, 0 = off. Waves 10, 20, ... have an 18x7 electrode (ROM) and sprites are reported "
+                               "from their top-left side: move this wave's electrodes to their centre and treat the "
+                               "part beyond the standard 10x9 (x k) as solid. Needs the wave number. Try 1")),
+    ("FSM_HULK_CLUSTER", ("0", "R px, 0 = off. Veto a heading that takes the player within R of >= 2 hulks, when "
+                               "another heading is as safe. Try 70")),
+    ("FSM_HULK_CLUSTER_FAM", ("0", "1 = with FSM_HULK_CLUSTER on, also ignore family whose straight path runs into "
+                                   "such a hulk pair")),
+    ("FSM_FAM_CLUSTER", ("0", "1 = brain waves (needs the wave number), 2 = all waves: head for a group of >= 3 family "
+                              "within 100 px when it is at most 1.5x as far as the nearest member")),
+    ("FSM_ENDGAME_FOCUS", ("0", "N, 0 = off. With <= 2 civilians and <= N killables, hunt spheroids / quarks / tanks / "
+                                "brains before walking to far civilians. Try 6, 12")),
+    ("FSM_MIKEY_LAST", ("0", "1 = brain waves (needs the wave number): leave the Mikey the brains walk to until the "
+                             "other family are collected")),
+    ("FSM_MIKEY_LAST_BRAINS", ("1", "FSM_MIKEY_LAST: only while at least this many brains are on screen")),
     # ── cruise missiles (engine/missile_knobs.py, FSM, planner; 2026-12) ──
     ("FSM_MISSILE_LANE_R", ("0", "px, 0 = off. Missile-lane fire priority: a cruise missile within this distance that lies "
                                  "within FSM_MISSILE_LANE_W px of one of the 8 fire lanes gets that lane fired now, ahead of "

@@ -20,7 +20,9 @@ the round 23 notes, the round 24 notes and the round 25 notes.
 cannot be separated with this data; the knobs and the build are ruled out as the cause because the no-knob session did as well. Swarm evasion was tested properly on the console this round and is closed (net zero). The hardware latency budget is spent (rounds 15-20, below).
 Since November every planner or targeting knob screened in the MAME lab has lost or tied.
 
-**Build.** `r26-20261215` (on `main` since 2026-12-15; = `r25-20261213` plus the two Dec 13 lab branches, all default-off, so plain play is unchanged): the console prints `[cli] build: r26-20261215` under `knobs pinned:` and writes `build_id` to `report.json`.
+**Build.** `r27-20261223` (not yet committed): `r26-20261215` plus the session-folder logging changes (`console_output.txt`, `--no-session-log`, `--no-deep-proof`), five default-off target-choice knobs (`engine/tactics.py`) and the HUD wave number passed to the brain; plain play is unchanged. The one knob that held up in the lab is `FSM_HULK_CLUSTER=70 FSM_HULK_CLUSTER_FAM=1` (NET +0.022 [+0.013, +0.031] a wave at ACT 4, -0.000 [-0.017, +0.016] at ACT 8, [Dec 23 round](WHAT_WE_TRIED.md#dec23-hulk)); it has not run on the console.
+
+**Previous build.** `r26-20261215` (on `main` since 2026-12-15; = `r25-20261213` plus the two Dec 13 lab branches, all default-off, so plain play is unchanged): the console prints `[cli] build: r26-20261215` under `knobs pinned:` and writes `build_id` to `report.json`.
 Changes against r24: the wave reader and bookkeeper only (below), the safety-net logging, and the `deep/` proof frames. No change under `engine/` or in `brain.py`; the golden-hash test is untouched; 414 unit tests pass
 (`~/robotron_box/.venv/bin/python -m unittest discover -s robotron_ai/tests -t .`, run from the parent of a directory named `robotron_ai`). The sessions of this round ran on `r24-20261207` (from `C:\robotronai26`).
 

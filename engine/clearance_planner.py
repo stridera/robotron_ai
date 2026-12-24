@@ -126,6 +126,9 @@ LAST_CLR = None          # per-heading clearance (index d-1) of the last planner
 # makes big things count as closer. Electrodes use their widest frame (10 px) —
 # the docs give no per-wave electrode shape.
 CLEAR_EXTENTS = float(os.environ.get("VSEARCH_CLEAR_EXTENTS", "0"))
+# FSM_ELEC_EXTENTS (engine/tactics.py, default off): (hx, hy) planner px by which this wave's
+# electrode reaches beyond the standard 10x9 sprite, set by brain.py every tick; None = none.
+ELEC_EXCESS = None
 # Planner px per ROM pixel: the player walks 1 px/frame per axis (ENEMY_MODEL.md)
 # and DXY below is 9.5/9.2 planner px per 4 frames.
 _PX_PER_ROM_X, _PX_PER_ROM_Y = 2.375, 2.3
@@ -481,14 +484,16 @@ def _classify_threat(name, vx, vy):
     return 1.0, False, spd, False                    # Tank/Spheroid/other
 
 
-def _heading_clearance(px, py, T, d, H, return_argmin=False, proj=None, mstr=None):
+def _heading_clearance(px, py, T, d, H, return_argmin=False, proj=None, mstr=None, ex=None):
     """Min weighted clearance if the player commits to heading d for H env-steps.
     T = (tx,ty,vx,vy,w,chase,spd,refl) numpy arrays. Chasers re-aim toward the
     player each step; reflectors mirror off walls with velocity negation
     (asm:7807-7857); others clamp at the border like the game's integrator
     (asm:17308-17327). T may carry two extra arrays (box half-sizes) for
     CLEAR_EXTENTS. With return_argmin, also returns the BINDING threat index.
-    proj (bool array, only with VSEARCH_WALL_PROJ_W > 0): projectile-class threats."""
+    proj (bool array, only with VSEARCH_WALL_PROJ_W > 0): projectile-class threats.
+    ex (only with ELEC_EXCESS): (mask, hx, hy) arrays; a masked threat's distance is measured to the
+    box of half-size (hx, hy) around its centre instead of to the centre."""
     tx, ty, tvx, tvy, w, chase, spd, refl = T[:8]
     ppx, ppy = px, py
     dx_, dy_ = DXY[d]
@@ -517,6 +522,9 @@ def _heading_clearance(px, py, T, d, H, return_argmin=False, proj=None, mstr=Non
                 ty = np.where(lo, 2 * PY_MIN - ty, np.where(hi, 2 * PY_MAX - ty, ty))
             tx = np.clip(tx, PX_MIN, PX_MAX); ty = np.clip(ty, PY_MIN, PY_MAX)
         dist = np.sqrt((ppx - tx) ** 2 + (ppy - ty) ** 2)
+        if ex is not None:              # FSM_ELEC_EXTENTS: only the masked (wide electrode) entries change
+            dist = np.where(ex[0], np.hypot(np.maximum(np.abs(ppx - tx) - ex[1], 0.0),
+                                            np.maximum(np.abs(ppy - ty) - ex[2], 0.0)), dist)
         if len(T) > 8:                  # CLEAR_EXTENTS: edge-to-edge instead of centre-to-centre
             inv = 1.0 / np.maximum(dist, 1e-6)
             ux, uy = np.abs(ppx - tx) * inv, np.abs(ppy - ty) * inv
@@ -584,7 +592,11 @@ def _clearance_search_impl(sprites, fsm_mv, first_fire):
         proj = np.array([n in _WALL_PROJ_NAMES for n in nm], dtype=bool)
     mstr = (np.array([n == "CruiseMissile" and math.hypot(vx, vy) > 2.0 for n, vx, vy in zip(nm, vxs, vys)], dtype=bool)
             if MISSILE_STRAIGHT > 0 else None)          # a missile with no velocity estimate keeps chasing
-    clr = [_heading_clearance(px, py, T, d, H, proj=proj, mstr=mstr) for d in range(1, 9)]
+    ex = None
+    if ELEC_EXCESS is not None and "Electrode" in nm:
+        mask = np.array([n == "Electrode" for n in nm], dtype=bool)
+        ex = (mask, np.where(mask, ELEC_EXCESS[0], 0.0), np.where(mask, ELEC_EXCESS[1], 0.0))
+    clr = [_heading_clearance(px, py, T, d, H, proj=proj, mstr=mstr, ex=ex) for d in range(1, 9)]
     if leave:                                      # FSM_WALL_LEAVE: hand the planner the inward heading
         inward = inward_heading(px, py)
         if clr[inward - 1] >= CLEAR_DANGER:
@@ -603,7 +615,7 @@ def _clearance_search_impl(sprites, fsm_mv, first_fire):
     else:
         best_d = fsm_mv
     if FIREPLAN:
-        _, bi = _heading_clearance(px, py, T, best_d, H, return_argmin=True, proj=proj, mstr=mstr)
+        _, bi = _heading_clearance(px, py, T, best_d, H, return_argmin=True, proj=proj, mstr=mstr, ex=ex)
         bx, by = float(T[0][bi]), float(T[1][bi])
         if nm[bi] != "Hulk" or ((bx - px) ** 2 + (by - py) ** 2) <= FIREPLAN_HULK_R ** 2:
             if not (HULK_CLOSING or SKIP_RECEDING or FIRE_EXCLUDE) or not _fire_blocked(
@@ -652,6 +664,59 @@ def _alternate_fire(sprites, fire, mv=0):
     return fire
 
 
+# FSM_HULK_CLUSTER (R px, 0 = off): a heading that takes the player within R of >= 2 hulks (predicted
+# along their tracked velocity) over the planner horizon, when he is not already that close to 2, is
+# replaced by the nearest heading that does not and is at least as safe (clearance >= the chosen one's,
+# capped at CLEAR_DANGER). No such heading = the chosen one stands.
+HULK_CLUSTER = float(os.environ.get("FSM_HULK_CLUSTER", "0"))
+HULK_VMAX = 5.0                      # px per tick: clamp on a hulk's tracked velocity
+HC_STATS = {"veto": 0, "blocked": 0}     # lab counters (never read by a decision)
+
+
+def set_hulk_cluster(r) -> None:
+    global HULK_CLUSTER
+    HULK_CLUSTER = float(r)
+
+
+def _hulk_cluster_veto(sprites, mv):
+    player = next((s for s in sprites if s[2] == "Player"), None)
+    hulks = []
+    for s in sprites:
+        if s[2] == "Hulk":
+            vx, vy = s[3], s[4]
+            v = math.hypot(vx, vy)
+            if v > HULK_VMAX:
+                vx, vy = vx * HULK_VMAX / v, vy * HULK_VMAX / v
+            hulks.append((s[0], s[1], vx, vy))
+    if player is None or mv < 1 or len(hulks) < 2 or LAST_CLR is None:
+        return mv
+    px, py = player[0], player[1]
+    r2 = HULK_CLUSTER * HULK_CLUSTER
+
+    def inside(x, y, t):
+        return sum(1 for hx, hy, vx, vy in hulks
+                   if (hx + vx * t - x) ** 2 + (hy + vy * t - y) ** 2 <= r2) >= 2
+
+    def enters(d):
+        x, y = px, py
+        for t in range(1, CLEAR_H_EFF + 1):
+            x = min(PX_MAX, max(PX_MIN, x + DXY[d][0]))
+            y = min(PY_MAX, max(PY_MIN, y + DXY[d][1]))
+            if inside(x, y, t):
+                return True
+        return False
+
+    if inside(px, py, 0) or not enters(mv):
+        return mv
+    floor = min(LAST_CLR[mv - 1], CLEAR_DANGER)
+    cand = [d for d in range(1, 9) if LAST_CLR[d - 1] >= floor and not enters(d)]
+    if not cand:
+        HC_STATS["blocked"] += 1
+        return mv
+    HC_STATS["veto"] += 1
+    return min(cand, key=lambda d: (_angdist(d, mv), -LAST_CLR[d - 1]))
+
+
 FIRE_CHANGES = {"fireplan": 0, "alt": 0}     # lab counters (never read by a decision): fire aims the planner changed
 
 
@@ -662,6 +727,8 @@ def clearance_search(sprites, fsm_mv, first_fire, keep_fire=False):
     first_fire is kept; FIREPLAN / FIRE_ALT changes are only counted in FIRE_CHANGES."""
     global LAST_MV, LAST_FIRE
     mv, fire = _clearance_search_impl(sprites, fsm_mv, first_fire)
+    if HULK_CLUSTER > 0:
+        mv = _hulk_cluster_veto(sprites, mv)
     if ANTI_DITHER > 0:
         LAST_MV = mv
     if keep_fire == 2:                  # only FIRE_ALT may not change the aim; FIREPLAN (fire at the binding threat) still may

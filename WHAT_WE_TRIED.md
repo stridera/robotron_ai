@@ -1,7 +1,7 @@
 # What we already tried: the Robotron bot idea ledger
 
 **For:** anyone with an idea for making the bot play deeper.
-**Covers:** March to December 2026. **Current as of:** 2026-12-15.
+**Covers:** March to December 2026. **Current as of:** 2026-12-24.
 **Goal met:** the bot passed wave 100 on the real Xbox 360, on video only, on 2026-12-13 ([the game](#wave-104-game)).
 **Engineering version:** [STATE_OF_PLAY.md](STATE_OF_PLAY.md).
 
@@ -766,6 +766,155 @@ Results: `~/Code/robotron_data/mamelab/results/dec13/gruntrollout/` (`PROGRESS.m
 **What the two arms say together.** Five different grunt-wave openings (breakout, swarm evasion G2, orbit, wall circuit, herd rollout) end in the same place: 0.2-0.4 deaths saved per grunt wave, paid for in rescues, null over whole games, and net zero on the console for G2. The binding limit looks like firepower in the opening seconds, not prediction or path choice.
 
 </details>
+
+### The Dec 23 round (five target-choice knobs, lab only)
+
+Five default-off knobs for choices the bot makes about what to walk to and what to walk around, each tested in the MAME lab
+(package brain, ACT 4, paired seeds, `LAB_ELEC_CENTRE=1` on both arms). The plan was written before any run: one-wave
+screens (300 episodes a wave), the better of two settings to 900 whole games per arm against one common base, and every
+arm with a positive point estimate again on fresh seeds. **The fresh-seed number is the estimate.** No arm was confirmed
+on that first pass (fresh-seed interval above zero), so no combination was run; the hulk knob then got one larger
+pre-registered deciding run and passed. NET is lives gained
+(score / 25000) minus lives lost, per wave, W5-25. All five knobs off is bit-identical to the previous build (20 of 20
+natural games, and 20 of 20 again with the lab's electrode-centre shift on). No console session has run any of them;
+the console loop passes them the wave number since `r27-20261223` (only while the HUD reads agree with it).
+
+| Entry | Verdict |
+|---|---|
+| [Electrode size by wave](#dec23-electrode) | ⚪ electrode deaths on waves 10-40 nearly halve; NET +0.012 [-0.015, +0.039] there and -0.006 over whole games |
+| [Stay out of hulk pairs](#dec23-hulk) | ✅ lab (ACT 4): NET +0.022 [+0.013, +0.031] a wave over 2,903 pairs, nothing at ACT 8; default off, not yet on the console |
+| [Head for the family group](#dec23-family) | ⚪ -0.001, no gain |
+| [Hunt spawners before the last civilians](#dec23-focus) | ❌ NET -0.017 on fresh seeds |
+| [Leave the brains' Mikey for last](#dec23-mikey) | ⚪ +0.003, not confirmed |
+
+<details>
+<summary><a id="dec23-electrode"></a>⚪ <b>Electrode size by wave</b> (<code>FSM_ELEC_EXTENTS</code>): waves 10, 20, ... have an electrode twice as wide; telling the bot nearly halves electrode deaths there, and NET does not clearly move</summary>
+
+**The idea.** The ROM picks the electrode picture from the wave number (table at `$2A5F`): on waves 10, 20, ... it is 18x7
+pixels instead of at most 10x10. The bot treated every electrode as a point of one size, reported from its top-left side,
+so the wide one sat 4 ROM px left of where the bot believed it. The knob moves it to its centre and counts the part beyond
+10x9 as solid, in the planner and in the FSM's flee distance.
+
+**The first test was wrong.** It assumed the console detector reports sprite centres (`LAB_ELEC_CENTRE=1`) and only widened
+the electrode: screens +0.016 [-0.052, +0.085] (k=1) and -0.009 [-0.081, +0.059] (k=1.5), whole games -0.000
+[-0.014, +0.014]. On real frames the detector's box is anchored to the sprite's left edge and top, as the lab's positions
+are, and it finds 817 of 818 wide electrodes (an earlier note here said 60%: a matching error).
+
+**Rerun** (moved and widened, k=1, lab positions as they are, unseen seeds, plan written first):
+
+| arm - base | waves 10/20/30/40 (7,993 pairs) | whole games (903 pairs) |
+|---|---|---|
+| NET / wave | +0.012 [-0.015, +0.039] | -0.006 [-0.020, +0.009] |
+| electrode deaths | -0.037 [-0.044, -0.030] an episode (0.078 to 0.042) | -0.068 [-0.122, -0.014] a game (0.36 to 0.29) |
+| all deaths | -0.029 [-0.052, -0.006] an episode | +0.005 [-0.008, +0.018] a wave |
+| rescues | -0.09 [-0.17, -0.02] an episode | +0.02 [-0.04, +0.09] a wave |
+
+**Verdict.** It works as built, on a cause of death too small to show in NET: electrodes are about 4% of the deaths on
+these waves, one wave in ten. Default off. No console session has run it. Details:
+[MAME_LAB.md](docs/MAME_LAB.md).
+
+</details>
+
+<details>
+<summary><a id="dec23-hulk"></a>✅ <b>Stay out of hulk pairs</b> (<code>FSM_HULK_CLUSTER</code>, <code>_FAM</code>): NET +0.022 a wave and about 0.8 of a wave deeper in the lab; default off, waiting for a console session</summary>
+
+**The idea.** Do not walk to within 70 px of two or more hulks when another heading is as safe, and (`_FAM`) do not go after
+family whose straight path runs into such a pair.
+
+| setting | one-wave screens (W8/14/27/34, 1,200 pairs) | whole games | fresh seeds |
+|---|---|---|---|
+| veto only | +0.046 [-0.025, +0.117] | not run | |
+| veto + family drop | +0.073 [-0.002, +0.151] | +0.032 [+0.017, +0.047] (941) | +0.009 [-0.006, +0.024] (892) |
+
+**Deciding run** (written down before it was run: veto + family drop, whole games, unused seeds, ACT 4, no extensions).
+The estimate is the pool of the two runs that did not select the arm; the first whole-game run is left out.
+
+| arm - base | deciding run (2,011 pairs) | **estimate: fresh + deciding (2,903 pairs)** |
+|---|---|---|
+| NET / wave | +0.028 [+0.017, +0.039] | **+0.022 [+0.013, +0.031]** |
+| deaths / wave | -0.032 [-0.041, -0.023] | -0.028 [-0.035, -0.021] (base 1.10) |
+| rescues / wave | +0.00 [-0.04, +0.05] | -0.01 [-0.05, +0.02] (base 7.78) |
+| score / game | +19,800 [+9,900, +30,000] | +14,700 [+6,400, +22,900] (base 388,700) |
+| mean max wave (cap 26) | +0.96 [+0.57, +1.36] | +0.76 [+0.44, +1.08] (base 18.2) |
+
+Score a wave falls slightly (-145 [-267, -23], 0.6%); games score more because they last longer.
+
+**Second latency setting** (ACT 8, 608 pairs, do-no-harm check only; every other run was ACT 4): NET -0.000
+[-0.017, +0.016], deaths -0.002 [-0.019, +0.014], mean max wave +0.17 [-0.36, +0.73]. No harm, and no gain shows at
+ACT 8. ACT 8 is a harsher lab than the console and ACT 4 matches the console's wave numbers better
+([MAME_LAB.md](docs/MAME_LAB.md)), but which of the two answers for the console is not settled.
+
+**On real console input** (308,894 ticks replayed from two December sessions, knob off and on; a replay cannot measure
+deaths). The move changes on 4.8% of ticks: 10.7% when a spot within 70 px of two hulks lies within 150 px of the player
+(41% of ticks), 0.74% otherwise, never with no hulk on screen. 70% of the changes come from the family drop alone, which
+hides at least one family member on 26% of ticks; the heading veto acts on 1.5%. Back-and-forth does not increase
+(reversals 7.1% off, 6.6% on) and no new stalls show.
+Brain time per tick on an idle desktop goes from a median 0.84 to 0.92 ms (p99 1.50 to 1.65;
+the control loop is about 57 ms, and the console PC is a different machine).
+
+**Verdict.** A small gain, confirmed in the lab at ACT 4 and absent at ACT 8. It is not a default: it has not run on the
+console, where hulk positions come from the detector and most of its changed moves come from dropping family, not from the
+heading veto.
+
+</details>
+
+<details>
+<summary><a id="dec23-family"></a>⚪ <b>Head for the family group</b> (<code>FSM_FAM_CLUSTER</code>): prefer 3 or more family within 100 px over a lone nearer one; no gain</summary>
+
+**The idea.** When a group is at most 1.5 times as far as the nearest family member, go to the group (with hysteresis).
+
+| setting | one-wave screens | whole games (899) |
+|---|---|---|
+| brain waves only | +0.029 [-0.041, +0.099] (W5/25/35) | not run |
+| all waves | +0.039 [-0.018, +0.093] (W5/14/25/27/35) | -0.001 [-0.016, +0.014] |
+
+It redirects often (some 500 ticks a game). Rescues a wave +0.05 [-0.01, +0.12], deaths a wave +0.010 [-0.003, +0.022].
+The sizing study's upper bound (0.05 NET if every lost group member were saved) does not turn into anything: the bot
+collects about as many as before.
+
+</details>
+
+<details>
+<summary><a id="dec23-focus"></a>❌ <b>Hunt spawners before the last civilians</b> (<code>FSM_ENDGAME_FOCUS</code>): fewer deaths, many fewer rescues, NET -0.017 on fresh seeds</summary>
+
+**The idea.** With at most 2 civilians and at most N killables left, walk to the nearest sphereoid, quark, tank or brain and
+shoot it instead of fetching far civilians.
+
+| setting | one-wave screens (W7/17/25/34, 1,200 pairs) | whole games (899) | fresh seeds |
+|---|---|---|---|
+| N=6 | +0.022 [-0.014, +0.060] | +0.004 [-0.011, +0.021] | **-0.017 [-0.031, -0.002]** (897) |
+| N=12 | +0.004 [-0.040, +0.048] | not run | |
+
+Whole games, N=6: deaths a wave -0.026 [-0.039, -0.013], rescues a wave -0.20 [-0.27, -0.13], mean max wave -0.45 [-1.04, +0.14].
+Fresh seeds: deaths a wave -0.021 [-0.034, -0.009], rescues a wave -0.30 [-0.37, -0.24], mean max wave -0.56 [-1.16, +0.06].
+The lives saved are paid back, and more, in rescue points: the same trade the other endgame and swarm ideas made.
+**Verdict.** Closed.
+
+</details>
+
+<details>
+<summary><a id="dec23-mikey"></a>⚪ <b>Leave the brains' Mikey for last</b> (<code>FSM_MIKEY_LAST</code>): the identification works where there is one Mikey, and the gain is too small to see</summary>
+
+**The idea.** At the start of a brain wave every brain targets the first slot of the family list (`$B354`), a Mikey (asm
+`$1B95`). Collect the others while they walk to him. Vision cannot read the list, so the bot takes a lone Mikey among other
+family at the wave start, or else the Mikey most brains are moving toward.
+
+**Identification**, checked against RAM: waves 5 and 25 (one Mikey) 31,316 ticks right and none wrong. Wave 35 (25 Mikeys)
+38% right: the brains' 8-way steps do not single one out. Wave 30 has no Mikey (all Daddies), so the knob never acts there.
+
+| setting | one-wave screens (W5/25/35, 900 pairs) | whole games (899) | fresh seeds (900) |
+|---|---|---|---|
+| any brain on screen | -0.010 [-0.042, +0.023] | +0.006 [-0.006, +0.018] | +0.003 [-0.009, +0.015] |
+| 5 or more brains | -0.013 [-0.044, +0.019] | not run | |
+
+Deaths and rescues do not move (fresh: -0.004 and +0.007 a wave).
+
+</details>
+
+Raw results: `~/Code/robotron_data/mamelab/results/dec23/`; the plan and analysis scripts are in
+`~/robotron_box/analysis_dec23/lab/`. On the console `FSM_ELEC_EXTENTS`, `FSM_MIKEY_LAST` and `FSM_FAM_CLUSTER=1` use the
+HUD wave number, which the game loop passes to the brain (`harness.console_knob_resets`); it passes "unknown", which
+leaves them off, whenever the latest wave read disagrees with the bookkeeper's wave or a game over is showing.
 
 ### The overall approach
 

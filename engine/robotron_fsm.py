@@ -827,6 +827,14 @@ def _fire_fallthrough(proj, chase, prio, enemy, obstacle):
     return INVALID
 
 
+# Set by brain.py every tick (engine/tactics.py, both default off / None):
+# ELEC_EXCESS = (hx, hy), how far this wave's electrode reaches beyond the standard one (FSM_ELEC_EXTENTS);
+# FOCUS = (x, y) in input coordinates, a spawner / brain / tank to walk to and shoot when nothing else
+# set the move (FSM_ENDGAME_FOCUS).
+ELEC_EXCESS = None
+FOCUS = None
+
+
 def _nearest_killable(*cands):
     """Closest non-INVALID threat-distance among killable categories (excludes hulks)."""
     best = INVALID
@@ -1120,6 +1128,10 @@ def chooseOutputs(objectList):
 
         elif objType == OBSTACLE:
             obstacleDistance = getDistance(playerLocation, objX, objY)
+            if ELEC_EXCESS is not None:     # wide electrode: distance to its edge beyond the standard sprite
+                obstacleDistance[DISTANCE] = int(math.hypot(
+                    max(0.0, abs(obstacleDistance[X_DISTANCE]) - ELEC_EXCESS[0]),
+                    max(0.0, abs(obstacleDistance[Y_DISTANCE]) - ELEC_EXCESS[1])))
             if obstacleDistance[DISTANCE] <= CLOSE_MOVE_OBSTACLE:
                 if DEBUG_LEVEL >= DEBUG_MED:
                     print(f"Obstacle is CLOSE_MOVE {obstacleDistance}")
@@ -1507,7 +1519,12 @@ def chooseOutputs(objectList):
             print("moveStick was INVALID until the end")
         # RESCUE_SEEK: rescue outranks hunting when idle — family is the life engine
         # (escalating 1000->5000 per rescue; extra man every 25k).
-        if (KITE and kiteKillable > KITE_HUNT_N
+        if FOCUS is not None:
+            _fd = getDistance(playerLocation, FOCUS[0], Y_AXIS_INVERSION - FOCUS[1])
+            moveStick = getMoveStick(_fd, TOWARD, playerLocation) if _fd[DISTANCE] > HUNT_STANDOFF else STAY
+            if fireStick == STAY:
+                fireStick = getFireStick(_fd)
+        elif (KITE and kiteKillable > KITE_HUNT_N
                 and not (nearestCivilian != INVALID and nearestCivilian[DISTANCE] <= KITE_CIV_R)):
             moveStick = kiteMove(playerLocation, kiteThreats)
             if DEBUG_LEVEL >= DEBUG_LOW:

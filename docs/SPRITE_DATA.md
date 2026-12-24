@@ -109,13 +109,19 @@ The live palette may be readable from memory near `0x823D5D90` (render counter a
 | EnfBullet   | 8 × 7         | 4         | 28          | 4      | 0x1A34          |
 | Brain2      | 6 × 4         | 3         | 12          | 1      | 0x206B          |
 | Brain       | 14 × 16       | 7         | 112         | 12     | 0x2141          |
-| Electrode   | 6–10 × 9*     | 3–5       | varies      | 13     | 0x3B15          |
+| Electrode   | by wave*      | 3–9       | varies      | 13     | 0x3B15          |
 | Grunt       | 10 × 13       | 5         | 65          | 4      | 0x4063          |
 | Quark3      | 8 × 7         | 4         | 28          | 1      | 0x4FEE          |
 | Quark2      | varies        | varies    | varies      | 8      | 0x500E          |
 | Quark1      | 16 × 15       | 8         | 120         | 9      | 0x50C2          |
 
-*Electrode frames all have height 9 but width varies (6 or 10 pixels) across animation stages.
+*The electrode picture, and so its size, is picked by the wave: `(wave - 1) % 10` indexes the offset table at
+`$2A5F` into the descriptors at `$3B05` (byte width, height, image pointer; three 5-byte animation frames per
+picture, all the same size). ROM pixels, width x height:
+
+| Waves (last digit) | 1, 2, 3, 4, 6, 7, 9 | 5      | 8       | 0 (10, 20, 30, ...) |
+|--------------------|---------------------|--------|---------|---------------------|
+| Size               | 10 x 9              | 6 x 9  | 10 x 10 | 18 x 7              |
 
 ## All Known Sprite IDs
 

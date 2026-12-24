@@ -3,7 +3,8 @@
 The rig owner is not the person tuning the bot, so
 every empirical unknown of the emulator->hardware port must be answered by a
 file they can just send back. This module runs automatically in hardware mode
-(negligible cost) and writes logs/hardware_report/:
+(negligible cost) and writes the session folder logs/sessions/<stamp>_<tag>/
+(--no-session-log: nothing is written):
 
     report.json   every measurement below, machine-readable
     *.png         a few sample frames (first good frame, a HUD-unreadable
@@ -210,8 +211,11 @@ class DeepProof:
     KEEP_EVERY_S = 2.0
 
     def __init__(self, out_dir, writer=None, clock=time.time,
-                 max_files=None):
-        self.dir = os.path.join(out_dir, "deep")
+                 max_files=None, enabled=True):
+        """`enabled` False (--no-deep-proof): ignore every event and frame;
+        `out_dir` may then be None."""
+        self.enabled = enabled
+        self.dir = os.path.join(out_dir, "deep") if enabled else None
         self.clock = clock
         self.max_files = self.MAX_FILES if max_files is None else max_files
         self.saved = 0
@@ -229,6 +233,8 @@ class DeepProof:
 
     # -- events from the bookkeeper (wired in cli.py) -------------------
     def note_event(self, kind, **kw):
+        if not self.enabled:
+            return
         t = self.clock()
         if kind == 'wave_start':
             self._cur[kw['game']] = (kw['wave'], kw.get('score', 0))
@@ -244,7 +250,7 @@ class DeepProof:
 
     # -- one call per HUD tick, with the frame that tick read ----------
     def on_frame(self, frame, reading=None):
-        if frame is None:
+        if frame is None or not self.enabled:
             return
         t = self.clock()
         for game, wave, score, kind in self._now:
@@ -334,18 +340,23 @@ class HardwareTelemetry:
     SAMPLE_FRAMES = {"first_good": None, "hud_unreadable": None,
                      "player_blind": None}
 
-    def __init__(self, dxy, out_dir=None, tag=None, config=None, knobs=None):
+    def __init__(self, dxy, out_dir=None, tag=None, config=None, knobs=None,
+                 write=True, deep_proof=True):
         """`out_dir` None = a fresh per-session folder (see session_dir), so
         sessions never overwrite each other; `tag` names it and is written
         into the report; `config` (the effective CLI settings) and `knobs`
         (the engine environment knobs) go into report.json so a folder says
-        exactly what produced it."""
+        exactly what produced it. `write` False (--no-session-log): measure
+        as usual (auto-lead reads the estimators) but write nothing; `out` is
+        None. `deep_proof` False: no deep/ screenshots."""
+        self.write = write
         self.tag = tag
         self.config = config
         self.knobs = knobs
         self.home = DEFAULT_DIR                 # rig calibration lives here
-        self.out = out_dir or session_dir(tag)
-        os.makedirs(self.out, exist_ok=True)
+        self.out = (out_dir or session_dir(tag)) if write else None
+        if write:
+            os.makedirs(self.out, exist_ok=True)
         self.t0 = time.time()
         self.act = ActEstimator(dxy)
         self.reversal = ReversalEstimator(dxy)
@@ -365,7 +376,7 @@ class HardwareTelemetry:
         self.hud_conf = []
         self.games = []
         self._frames_saved = dict.fromkeys(self.SAMPLE_FRAMES, False)
-        self.deep = DeepProof(self.out)
+        self.deep = DeepProof(self.out, enabled=write and deep_proof)
         self._finalized = False
         self._last_save = time.time()
 
@@ -413,7 +424,7 @@ class HardwareTelemetry:
             self.cls_counts[b[4]] += 1
         # Autosave: a hard kill or power loss on the rig must not lose the
         # report (finalize() only runs on a clean exit).
-        if time.time() - self._last_save > 60:
+        if self.write and time.time() - self._last_save > 60:
             self._last_save = time.time()
             try:
                 with open(os.path.join(self.out, "report.json"), "w") as f:
@@ -438,7 +449,7 @@ class HardwareTelemetry:
         # sweep (wave line legitimately absent), and in round 8 those
         # benign blanks filled all six slots while the one genuinely
         # unreadable display (wave 8's) never got captured.
-        if reading['score'] is not None and reading['wave'] is None:
+        if self.write and reading['score'] is not None and reading['wave'] is None:
             try:
                 from .hud_ocr import WAVE_STRIP
                 wy0, wy1, wx0, wx1 = WAVE_STRIP
@@ -464,7 +475,7 @@ class HardwareTelemetry:
         """Rolling gameplay frames (~90s apart, keep 6): the raw material
         for fixing rig-specific perception offline."""
         now = time.time()
-        if frame is None or now - getattr(self, '_pf_t', 0) < 90:
+        if not self.write or frame is None or now - getattr(self, '_pf_t', 0) < 90:
             return
         self._pf_t = now
         self._pf_i = getattr(self, '_pf_i', 0) % 6 + 1
@@ -481,7 +492,7 @@ class HardwareTelemetry:
 
     # ── output ─────────────────────────────────────────────────────────
     def _save_frame(self, key, frame):
-        if frame is None or self._frames_saved.get(key):
+        if not self.write or frame is None or self._frames_saved.get(key):
             return
         self._frames_saved[key] = True
         try:
@@ -542,7 +553,7 @@ class HardwareTelemetry:
         starts from it instead of re-measuring (round 15: ~3 reversal samples
         per console game, so a fresh run needs most of a session to settle)."""
         st = self.reversal.stats()
-        if not st.get('n'):
+        if not self.write or not st.get('n'):
             return None
         cal = dict(schema="robotron_ai.rig_calibration.v1",
                    saved_utc=time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()),
@@ -577,6 +588,9 @@ class HardwareTelemetry:
             return
         self._finalized = True
         self.deep.close()
+        if not self.write:
+            print("\n[telemetry] session logging off: no report written")
+            return
         self.save_calibration(player_lead)
         if capture_stats:
             self.capture_stats = capture_stats

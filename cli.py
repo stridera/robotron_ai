@@ -25,9 +25,11 @@ import argparse
 import json
 import os
 import sys
+import traceback
 
 from . import BUILD_ID
 from . import brain as brain_mod
+from . import console_log
 from . import control
 from . import harness
 from . import perception as perc
@@ -62,6 +64,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="where session folders go (default logs/sessions inside the "
                         "package). Point it OUTSIDE the build folder, e.g. "
                         "C:\\robotron_sessions, so sessions survive taking a new build")
+    p.add_argument("--no-session-log", action="store_true",
+                   help="hardware: write nothing to disk for this run (no session "
+                        "folder, report, trace, frames, deep/, HUD wave logs or "
+                        "console log; an explicit --hud-log is still written). "
+                        "Implies --no-trace and --no-deep-proof")
     p.add_argument("--knob", action="append", default=[], metavar="NAME=VALUE",
                    help="set an engine knob for this run (repeatable), e.g. "
                         "--knob VSEARCH_CLEAR_DANGER=24; --list-knobs shows them")
@@ -192,15 +199,18 @@ def build_parser() -> argparse.ArgumentParser:
                           "death tracking read off the video feed)")
     run.add_argument("--hud-log", default=None,
                      help="hardware: per-wave JSONL path for HUD bookkeeping "
-                          "(default: robotron_ai/logs/hud_waves.jsonl; "
+                          "(default: hud_waves.jsonl in the session folder; "
                           "analysable with robotron/ab_yolo.py --log)")
     run.add_argument("--no-trace", action="store_true",
                      help="hardware: disable the per-tick decision trace and "
                           "death-window frames (on by default; written into "
-                          "the hardware_report folder — see README)")
+                          "the session folder — see README)")
     run.add_argument("--trace-dir", default=None,
                      help="hardware: where the trace goes (default: the "
-                          "hardware_report folder, so one zip carries everything)")
+                          "session folder, so one zip carries everything)")
+    run.add_argument("--no-deep-proof", action="store_true",
+                     help="hardware: don't save the deep/ proof screenshots of "
+                          "deep games (score/wave tracking is unaffected)")
     run.add_argument("--death-seconds", type=float, default=4.5, metavar="S",
                      help="hardware trace: seconds of frames kept before each "
                           "HUD death report (default 4.5: the collision is "
@@ -224,6 +234,9 @@ def resolve_config(argv=None) -> argparse.Namespace:
         for k, v in cfg.items():
             if hasattr(args, k) and getattr(args, k) in (None, False):
                 setattr(args, k, v)
+
+    if args.no_session_log:
+        args.no_trace = args.no_deep_proof = True
 
     preset = MODE_PRESETS[args.mode]
     for k in ("input", "output", "source"):
@@ -347,7 +360,8 @@ def startup_block(cfg, environ=None):
     from . import knobs as knobs_mod
     env = os.environ if environ is None else environ
     vision = cfg.input == "yolo"
-    L = [f"[cli] settings: tag={cfg.tag or '-'} sessions={cfg.sessions_dir or 'default'} "
+    sessions = "off" if cfg.no_session_log else (cfg.sessions_dir or "default")
+    L = [f"[cli] settings: tag={cfg.tag or '-'} sessions={sessions} "
          f"port={cfg.port or '-'} conf={cfg.conf} eye-sync={cfg.eye_sync:g} ms"]
     if vision and cfg.source == "hdmi":
         cap = cfg.capture_backend + (f"/{cfg.magewell_mode}" if cfg.capture_backend == "magewell" else "")
@@ -376,7 +390,29 @@ def startup_block(cfg, environ=None):
 
 
 def main(argv=None) -> None:
+    # Installed before anything prints; _run drops it again when this run
+    # keeps no session folder.
+    console = console_log.ConsoleLog()
+    console.install()
+    try:
+        _run(argv, console)
+    except BaseException as e:
+        console.record_exception(e)
+        raise
+    finally:
+        console.close()
+
+
+def _run(argv, console) -> None:
     cfg = resolve_config(argv)
+    if (cfg.mode != "hardware" or cfg.no_session_log or cfg.list_knobs
+            or cfg.probe_capture):
+        console.close()
+    else:
+        def _startup_folder():
+            from .telemetry import session_dir
+            return session_dir(cfg.tag, root=cfg.sessions_dir)
+        console.fallback_dir = _startup_folder
     if cfg.list_knobs:
         from . import knobs as knobs_mod
         print(knobs_mod.describe(vision=(cfg.input == "yolo")))
@@ -423,10 +459,11 @@ def main(argv=None) -> None:
             except Exception:
                 pass
             perception = _build_perception(cfg)
-            # Telemetry is always on for hardware: the rig owner just sends
-            # back logs/hardware_report/ and it answers the port questions
-            # (act latency, cadence, capture pacing, detection/HUD health,
-            # geometry) without them needing to know what any of it means.
+            # Telemetry is always on for hardware (auto-lead reads it): the
+            # rig owner just sends back the session folder and it answers the
+            # port questions (act latency, cadence, capture pacing,
+            # detection/HUD health, geometry) without them needing to know
+            # what any of it means. --no-session-log keeps it in memory only.
             from .engine.clearance_planner import DXY
             from .telemetry import HardwareTelemetry, session_dir
             from . import knobs as knobs_mod
@@ -435,10 +472,16 @@ def main(argv=None) -> None:
             out_dir = session_dir(cfg.tag, root=cfg.sessions_dir) if cfg.sessions_dir else None
             telemetry = HardwareTelemetry(DXY, out_dir=out_dir, tag=cfg.tag,
                                           config=knobs_mod.config_dict(cfg),
-                                          knobs=knobs_mod.current_values(vision=True))
+                                          knobs=knobs_mod.current_values(vision=True),
+                                          write=not cfg.no_session_log,
+                                          deep_proof=not cfg.no_deep_proof)
             telemetry.knobs_pinned = sorted(knobs_mod.pinned(os.environ))
-            print(f"[cli] session folder: {telemetry.out}"
-                  + (f"  (tag {cfg.tag})" if cfg.tag else "  (no --tag)"))
+            if cfg.no_session_log:
+                print("[cli] session logging off (--no-session-log): no session folder")
+            else:
+                console.attach(telemetry.out)
+                print(f"[cli] session folder: {telemetry.out}"
+                      + (f"  (tag {cfg.tag})" if cfg.tag else "  (no --tag)"))
             # Rig calibration: a previous run's reversal-measured loop latency
             # is printed for the operator. It is NOT applied to the lead:
             # round 16's console A/B (lead 1.5 vs 2.5) found no effect.
@@ -453,8 +496,9 @@ def main(argv=None) -> None:
                 from . import hud_ocr
                 if os.path.exists(hud_ocr.DEFAULT_FONT):
                     hud_reader = hud_ocr.HudReader()
-                    log = cfg.hud_log or os.path.join(_PKG_DIR, "logs",
-                                                      "hud_waves.jsonl")
+                    log = cfg.hud_log or (
+                        os.path.join(telemetry.out, "hud_waves.jsonl")
+                        if telemetry.out else None)
 
                     def _ev(kind, **kw):
                         telemetry.deep.note_event(kind, **kw)
@@ -478,7 +522,7 @@ def main(argv=None) -> None:
                             print("[hud] new game detected")
                     bookkeeper = hud_ocr.VisionBookkeeper(log_path=log,
                                                           on_event=_ev)
-                    print(f"[cli] HUD OCR bookkeeping on — wave log: {log}")
+                    print(f"[cli] HUD OCR bookkeeping on — wave log: {log or 'off'}")
                 else:
                     print("[cli] no HUD font (weights/hud_font.npz) — "
                           "running without score/wave bookkeeping")
@@ -541,6 +585,14 @@ def main(argv=None) -> None:
                 time.sleep(2.0)
     except KeyboardInterrupt:
         print("\n[cli] stopped by user")
+    except BaseException as e:
+        # The hard exit below would swallow the error: say it here.
+        if cfg.mode == "hardware":
+            if not isinstance(e, SystemExit):
+                traceback.print_exc()
+            elif isinstance(e.code, str):
+                print(e.code, file=sys.stderr)
+        raise
     finally:
         controller.close()
         visualizer.close()
@@ -560,6 +612,7 @@ def main(argv=None) -> None:
             except Exception as e:      # noqa: BLE001
                 print(f"[cli] cleanup: {e}")
         if cfg.mode == "hardware":
+            console.close()                 # os._exit flushes nothing
             sys.stdout.flush()
             sys.stderr.flush()
             os._exit(0)
